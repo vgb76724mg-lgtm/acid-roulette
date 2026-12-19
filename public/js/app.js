@@ -878,6 +878,7 @@ function updateHandView() {
 socket.on("room:state", (state) => {
   if (state && state.notice && state.notice !== ui.lastNotice) { ui.lastNotice = state.notice; setTimeout(() => showToast(state.notice), 50); }
   ui.state = state;
+  try { window.__arFeedback?.onState?.(state, getMe()); } catch {} // spaced-out emoji feedback (counts played rounds only)
   setSoundEnabled(state.settings?.soundEnabled !== false);
   setAoaSoundOn(state.settings?.soundEnabled !== false);
 
