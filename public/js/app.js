@@ -5,6 +5,8 @@ import { qrSvgPath } from "./qr.js?v=r4";
 import { setSoundEnabled, playChipClink, playAcidSurgeZap, playWinFanfare } from "./sfx.js?v=r5";
 import { aoa, setAoaSoundOn, mountFairgroundButton, mountRouletteVolumePill } from "./aoaRoulette.js?v=aoa2";
 import { bindInviteButton } from "./inviteShare.js?v=r6";
+import { voiceSprinkle } from "./voiceSprinkle.js?v=v1";
+import { getAudioSettings } from "./sfx.js?v=r5";
 
 const CHIP_VALUES = [10, 25, 100, 500, 1000];
 const EMOJIS = ["🔥", "🥂", "🎯", "😂", "💥", "😱"];
@@ -205,7 +207,7 @@ function renderFuseBoardModal() {
         </div>
 
         <div class="fuse-row">
-          <label>Cast Bots at Table</label>
+          <label>House Players at Table</label>
           <div class="seg-group">
             <button type="button" class="seg-btn${s.botsEnabled ? " active" : ""}" data-fuse-bots="true">ON</button>
             <button type="button" class="seg-btn${!s.botsEnabled ? " active" : ""}" data-fuse-bots="false">OFF</button>
@@ -895,11 +897,16 @@ socket.on("room:state", (state) => {
         hs.textContent = `🔥 Hot Streak! ×${ui.winStreak}`; hs.style.opacity = "1";
         clearTimeout(hs._t); hs._t = setTimeout(() => { hs.style.opacity = "0"; }, 2600);
       }
+      // OLL-340 light voice sprinkle on a big win (surge or 1000+ chips).
+      if (!!me.lastSurgeHit || me.lastWin >= 1000) voiceSprinkle.sprinkle({ isMuted: () => getAudioSettings().muted, getVolume: () => getAudioSettings().volume, chance: 0.7 });
       const bigHit = !!me.lastSurgeHit || me.lastWin >= 1000;
       playWinFanfare(bigHit);
       if (bigHit) { aoa.playCashDrawer(); aoa.playCoinTrough(12); } else aoa.playCoinClink(3);
     } else if (me && me.totalBet > 0) {
       ui.winStreak = 0;
+      // ...and now and then when a cast character at the table wins big and you didn't.
+      const castWin = (state.players || []).find((p) => p.isBot && p.lastWin > 0 && /oldbo|karen/.test(String(p.avatar || "")));
+      if (castWin) voiceSprinkle.sprinkle({ isMuted: () => getAudioSettings().muted, getVolume: () => getAudioSettings().volume, prefer: /karen/.test(String(castWin.avatar)) ? "karen" : "oldbo", chance: 0.35 });
     }
   }
   if (state.phase === "betting" && ui.lastPhase === "result") {
