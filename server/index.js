@@ -23,7 +23,7 @@ const FEEDBACK_MOODS = ["love", "happy", "meh", "poor", "angry"];
 app.post("/api/feedback", express.json({ limit: "4kb" }), (req, res) => {
   const b = req.body && typeof req.body === "object" ? req.body : {};
   const mood = String(b.mood || "");
-  if (!FEEDBACK_MOODS.includes(mood)) return res.status(400).json({ ok: false, error: "bad mood" });
+  if (!FEEDBACK_MOODS.includes(mood) && !(mood === "note" && String(b.note == null ? "" : b.note).trim())) return res.status(400).json({ ok: false, error: "bad mood" });
   const str = (v, n) => String(v == null ? "" : v).trim().slice(0, n);
   const entry = { ts: new Date().toISOString(), game: "acid-roulette", mood, note: str(b.note, 180), page: str(b.page, 60), rounds: Math.max(0, Math.min(100000, parseInt(b.rounds, 10) || 0)) };
   feedbackVotes.push(entry);
@@ -32,7 +32,7 @@ app.post("/api/feedback", express.json({ limit: "4kb" }), (req, res) => {
   res.json({ ok: true });
 });
 app.get("/api/feedback", (_q, res) => {
-  const summary = { love: 0, happy: 0, meh: 0, poor: 0, angry: 0 };
+  const summary = { love: 0, happy: 0, meh: 0, poor: 0, angry: 0, note: 0 };
   for (const v of feedbackVotes) summary[v.mood]++;
   res.set("Cache-Control", "no-store").json({ count: feedbackVotes.length, summary, recent: feedbackVotes.slice(-50).reverse() });
 });
