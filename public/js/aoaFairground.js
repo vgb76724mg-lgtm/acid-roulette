@@ -4,7 +4,7 @@
 // ("dink-dink-dink-dink"), soft felt round-sweep, rare distant glass-collector pint-pot stack,
 // gentle fairground bed, and a compact top-right 🔊 volume pill popover. No samples, no borrowed audio.
 
-const VERSION = "aoa-fairground-kit-v2";
+const VERSION = "aoa-fairground-kit-v3";
 
 function lsGet(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* */ } }
@@ -21,7 +21,9 @@ export function createAoaAudio(opts = {}) {
   const log = [];
   let ctx = null, sfxBus = null, fairBus = null, bed = null, unlocked = false, wanted = false, hidden = false;
   let glassTimer = null, glassEnabled = !!opts.glassCollector;
-  const stats = { tokenDrop: 0, coinClink: 0, coinCascade: 0, cashDrawer: 0, coinTrough: 0, roundSweep: 0, glassCollector: 0, bedStarts: 0 };
+  let sirenTimer = null, sirenFirst = true, sirenEnabled = opts.distantSiren !== false;
+  let tillTimer = null, tillFirst = true, tillEnabled = opts.distantTill !== false;
+  const stats = { tokenDrop: 0, coinClink: 0, coinCascade: 0, cashDrawer: 0, coinTrough: 0, roundSweep: 0, glassCollector: 0, arcadeSiren: 0, jackpot: 0, distantTill: 0, bedStarts: 0 };
 
   const muted = () => { try { return opts.isMuted ? !!opts.isMuted() : false; } catch { return false; } };
   const vol = () => { try { const v = opts.getVolume ? Number(opts.getVolume()) : 1; return isFinite(v) ? Math.max(0, Math.min(1, v)) : 1; } catch { return 1; } };
@@ -114,26 +116,31 @@ export function createAoaAudio(opts = {}) {
       } catch { /* */ }
     },
     /** Vintage pub cash-register bell + sliding metal till drawer ("ka-ching!"). */
-    playCashDrawer() {
-      note("cashDrawer");
+    playCashDrawer(distant = false) {
+      note(distant ? "distantTill" : "cashDrawer");
       const c = ready(); if (!c) return;
+      let out = sfxBus;
       try {
+        if (distant) { // soft, far-off pub till chime across the room
+          const lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1500; lp.Q.value = 0.6;
+          const dg = c.createGain(); dg.gain.value = 0.32; lp.connect(dg).connect(out); out = lp;
+        }
         const j = jit(0.03);
         // Mechanical latch click + sliding metal drawer rail
-        click(0.025, 0.22, 0.0, 1200, sfxBus, 2.0);
-        click(0.18, 0.14, 0.02, 2400, sfxBus, 1.4);
-        partial(165 * j, 0.07, 0.16, 0.02, "triangle", sfxBus, 92);
+        click(0.025, 0.22, 0.0, 1200, out, 2.0);
+        click(0.18, 0.14, 0.02, 2400, out, 1.4);
+        partial(165 * j, 0.07, 0.16, 0.02, "triangle", out, 92);
         // Crisp brass cash-register bell ("DING!")
         const b = 2637 * j;
-        partial(b, 0.85, 0.20, 0.055, "sine", sfxBus);
-        partial(b * 2.0, 0.55, 0.11, 0.055, "sine", sfxBus);
-        partial(b * 2.76, 0.35, 0.06, 0.055, "sine", sfxBus);
-        partial(b * 1.5, 0.42, 0.05, 0.055, "triangle", sfxBus);
+        partial(b, 0.85, 0.20, 0.055, "sine", out);
+        partial(b * 2.0, 0.55, 0.11, 0.055, "sine", out);
+        partial(b * 2.76, 0.35, 0.06, 0.055, "sine", out);
+        partial(b * 1.5, 0.42, 0.05, 0.055, "triangle", out);
         // Drawer hits its metal stop + coins jostle inside the till
-        partial(120, 0.08, 0.22, 0.19, "sine", sfxBus, 58);
-        click(0.035, 0.18, 0.19, 950, sfxBus, 1.6);
-        brass(0.22, 0.10, 0.95, sfxBus);
-        brass(0.27, 0.08, 1.08, sfxBus);
+        partial(120, 0.08, 0.22, 0.19, "sine", out, 58);
+        click(0.035, 0.18, 0.19, 950, out, 1.6);
+        brass(0.22, 0.10, 0.95, out);
+        brass(0.27, 0.08, 1.08, out);
       } catch { /* */ }
     },
     /** Classic seaside fruit-machine brass coins ("dink-dink-dink-dink") clattering into a metal coin trough. */
@@ -195,6 +202,54 @@ export function createAoaAudio(opts = {}) {
         click(0.018, 0.026, 0.47, 900, sfxBus, 1.5);
       } catch { /* */ }
     },
+
+    /** 100% original seaside-arcade / fruit-machine 2-tone warble siren.
+     *  distant=true: soft, lowpass ~1100 Hz, like a machine across the arcade floor; false: brighter celebratory burst. */
+    playArcadeSiren(distant = true) {
+      note("arcadeSiren");
+      const c = ready(); if (!c) return;
+      try {
+        const t0 = c.currentTime, j = jit(0.03);
+        const dur = distant ? 1.25 : 1.6;
+        const out = c.createGain(); out.gain.value = 1;
+        if (distant) { const lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1100; lp.Q.value = 0.7; out.connect(lp).connect(sfxBus); }
+        else out.connect(sfxBus);
+        const o = c.createOscillator(); o.type = distant ? "triangle" : "sawtooth";
+        const lo = 660 * j, hi = 880 * j, step = distant ? 0.16 : 0.12;
+        o.frequency.setValueAtTime(lo, t0);
+        for (let t = step, k = 1; t < dur; t += step, k++) o.frequency.setValueAtTime(k % 2 ? hi : lo, t0 + t);
+        const g = c.createGain();
+        const peak = distant ? 0.05 : 0.085;
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(peak, t0 + 0.06);
+        g.gain.setValueAtTime(peak, t0 + dur - 0.25);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        o.connect(g).connect(out); o.start(t0); o.stop(t0 + dur + 0.05);
+        // faint mechanical motor undertone
+        partial(lo / 2, dur, peak * 0.35, 0, "sine", out);
+      } catch { /* */ }
+    },
+    /** Celebratory seaside jackpot combo: crisp brass bell ring + arcade siren whoop + till "ka-ching!" + coin-trough clatter. */
+    playJackpot() {
+      note("jackpot");
+      const c = ready(); if (!c) return;
+      try {
+        const j = jit(0.02);
+        [0, 0.17, 0.34].forEach((w, i) => { // brass bell rings
+          const b = 1760 * j * (1 + i * 0.0);
+          partial(b, 0.7, 0.16, w, "sine", sfxBus);
+          partial(b * 2.01, 0.45, 0.08, w, "sine", sfxBus);
+          partial(b * 2.97, 0.28, 0.04, w, "sine", sfxBus);
+          click(0.008, 0.08, w, 5200, sfxBus, 2.5);
+        });
+      } catch { /* */ }
+      api.playArcadeSiren(false);
+      setTimeout(() => api.playCashDrawer(), 260);
+      setTimeout(() => api.playCoinTrough(14), 520);
+    },
+    setDistantSiren(on) { sirenEnabled = !!on; scheduleSiren(); },
+    setDistantTill(on) { tillEnabled = !!on; scheduleTill(); },
+
     setGlassCollector(on) { glassEnabled = !!on; scheduleGlass(); },
 
     setFairground(p) {
@@ -202,15 +257,38 @@ export function createAoaAudio(opts = {}) {
       if (typeof p.fairVol === "number") state.fairVol = Math.max(0, Math.min(1, p.fairVol));
       lsSet(key, state); unlocked = true;
       if (bed && ctx) bed.out.gain.setTargetAtTime(fairTarget(), ctx.currentTime, 0.2);
-      syncBed(); listeners.forEach((l) => l());
+      syncBed(); scheduleSiren(); scheduleTill(); listeners.forEach((l) => l());
     },
     toggleFairground() { api.setFairground({ fairOn: !state.fairOn }); return state.fairOn; },
     /** Ask for the bed on this screen; returns cleanup. */
-    attach() { wanted = true; syncBed(); scheduleGlass(); return () => { wanted = false; stopBed(); stopGlass(); }; },
+    attach() { wanted = true; syncBed(); scheduleGlass(); scheduleSiren(); scheduleTill(); return () => { wanted = false; stopBed(); stopGlass(); stopSiren(); stopTill(); }; },
     fairTargetDb() { const t = fairTarget(); return t > 0 ? 20 * Math.log10(t) : -Infinity; },
   };
 
-  function fairTarget() { return muted() ? 0 : state.fairVol * vol() * 0.1; }
+  function fairTarget() { return muted() ? 0 : state.fairVol * vol() * 0.34; }
+  function stopSiren() { if (sirenTimer) { clearTimeout(sirenTimer); sirenTimer = null; } }
+  function stopTill() { if (tillTimer) { clearTimeout(tillTimer); tillTimer = null; } }
+  function ambienceLive() { return wanted && state.fairOn && !hidden && unlocked; }
+  function scheduleSiren() {
+    stopSiren();
+    if (!sirenEnabled || !ambienceLive()) return;
+    const waitMs = sirenFirst ? 18000 + Math.floor(Math.random() * 14001) : 45000 + Math.floor(Math.random() * 40001); // first 18-32s, then 45-85s
+    sirenTimer = setTimeout(() => {
+      sirenTimer = null; sirenFirst = false;
+      if (sirenEnabled && ambienceLive() && !muted() && vol() > 0.05) api.playArcadeSiren(true);
+      scheduleSiren();
+    }, waitMs);
+  }
+  function scheduleTill() {
+    stopTill();
+    if (!tillEnabled || !ambienceLive()) return;
+    const waitMs = tillFirst ? 40000 + Math.floor(Math.random() * 25001) : 65000 + Math.floor(Math.random() * 55001); // first 40-65s, then 65-120s
+    tillTimer = setTimeout(() => {
+      tillTimer = null; tillFirst = false;
+      if (tillEnabled && ambienceLive() && !muted() && vol() > 0.05) api.playCashDrawer(true);
+      scheduleTill();
+    }, waitMs);
+  }
   function stopGlass() { if (glassTimer) { clearTimeout(glassTimer); glassTimer = null; } }
   function scheduleGlass() {
     stopGlass();
@@ -257,6 +335,7 @@ export function createAoaAudio(opts = {}) {
     return { out, sources, timer };
   }
   function stopBed() {
+    if (!ambienceLive()) { stopSiren(); stopTill(); }
     if (!bed) return;
     const b = bed; bed = null;
     try {
@@ -277,13 +356,13 @@ export function createAoaAudio(opts = {}) {
 
   if (typeof window !== "undefined" && typeof document !== "undefined") {
     hidden = document.hidden;
-    const onFirst = () => { unlocked = true; ac(); syncBed(); scheduleGlass(); };
+    const onFirst = () => { unlocked = true; ac(); syncBed(); scheduleGlass(); scheduleSiren(); scheduleTill(); };
     window.addEventListener("pointerdown", onFirst, { passive: true });
     window.addEventListener("touchend", onFirst, { passive: true });
     window.addEventListener("keydown", onFirst);
-    document.addEventListener("visibilitychange", () => { hidden = document.hidden; syncBed(); scheduleGlass(); });
-    window.addEventListener("pagehide", () => { hidden = true; stopBed(); stopGlass(); });
-    window.addEventListener("pageshow", () => { hidden = document.hidden; syncBed(); scheduleGlass(); });
+    document.addEventListener("visibilitychange", () => { hidden = document.hidden; syncBed(); scheduleGlass(); scheduleSiren(); scheduleTill(); });
+    window.addEventListener("pagehide", () => { hidden = true; stopBed(); stopGlass(); stopSiren(); stopTill(); });
+    window.addEventListener("pageshow", () => { hidden = document.hidden; syncBed(); scheduleGlass(); scheduleSiren(); scheduleTill(); });
     if (!window.AOA_VOICE_LAPS) {
       window.AOA_VOICE_LAPS = {
         slots: {},

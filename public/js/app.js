@@ -3,7 +3,7 @@ import { RouletteWheel, pocketColor } from "./wheel.js?v=r5";
 import { renderBettingMat, renderRacetrack, formatChipShort, chipColorClass } from "./mat.js?v=r4";
 import { qrSvgPath } from "./qr.js?v=r4";
 import { setSoundEnabled, playChipClink, playAcidSurgeZap, playWinFanfare } from "./sfx.js?v=r5";
-import { aoa, setAoaSoundOn, mountFairgroundButton, mountRouletteVolumePill } from "./aoaRoulette.js?v=aoa2";
+import { aoa, setAoaSoundOn, mountFairgroundButton, mountRouletteVolumePill } from "./aoaRoulette.js?v=aoa3";
 import { bindInviteButton } from "./inviteShare.js?v=r6";
 import { voiceSprinkle } from "./voiceSprinkle.js?v=v1";
 import { getAudioSettings } from "./sfx.js?v=r5";
@@ -910,7 +910,9 @@ socket.on("room:state", (state) => {
       if (!!me.lastSurgeHit || me.lastWin >= 1000) voiceSprinkle.sprinkle({ isMuted: () => getAudioSettings().muted, getVolume: () => getAudioSettings().volume, chance: 0.7 });
       const bigHit = !!me.lastSurgeHit || me.lastWin >= 1000;
       playWinFanfare(bigHit);
-      if (bigHit) { aoa.playCashDrawer(); aoa.playCoinTrough(12); } else aoa.playCoinClink(3);
+      const straightHit = !!(state.currentSpin && me.bets && Number(me.bets["straight:" + state.currentSpin.winningNumber]) > 0);
+      if (bigHit || straightHit) aoa.playJackpot(); // jackpot combo: brass bell + siren whoop + till ka-ching + coin trough
+      else { aoa.playCashDrawer(); aoa.playCoinClink(4); } // vintage pub till "ka-ching!" on every normal win
     } else if (me && me.totalBet > 0) {
       ui.winStreak = 0;
       // ...and now and then when a cast character at the table wins big and you didn't.
