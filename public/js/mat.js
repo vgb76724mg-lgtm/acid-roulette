@@ -1,5 +1,5 @@
 // Acid Roulette — Interactive European Betting Mat + Racetrack Neighbours
-import { WHEEL_SEQUENCE, pocketColor } from "./wheel.js?v=r4";
+import { WHEEL_SEQUENCE, pocketColor } from "./wheel.js?v=r5";
 
 export function formatChipShort(val) {
   if (val >= 10000) return (val / 1000).toFixed(0) + "K";

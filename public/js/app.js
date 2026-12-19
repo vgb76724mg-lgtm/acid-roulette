@@ -1,8 +1,10 @@
 // Acid Roulette — Unified Client (/play, /tv, /hand) · FREE PLAY-MONEY ACID CHIPS ONLY
-import { RouletteWheel, pocketColor } from "./wheel.js?v=r4";
+import { RouletteWheel, pocketColor } from "./wheel.js?v=r5";
 import { renderBettingMat, renderRacetrack, formatChipShort, chipColorClass } from "./mat.js?v=r4";
 import { qrSvgPath } from "./qr.js?v=r4";
-import { setSoundEnabled, playChipClink, playAcidSurgeZap, playWinFanfare } from "./sfx.js?v=r4";
+import { setSoundEnabled, playChipClink, playAcidSurgeZap, playWinFanfare } from "./sfx.js?v=r5";
+import { aoa, setAoaSoundOn, mountFairgroundButton } from "./aoaRoulette.js?v=aoa1";
+import { bindInviteButton } from "./inviteShare.js?v=r6";
 
 const CHIP_VALUES = [10, 25, 100, 500, 1000];
 const EMOJIS = ["🔥", "🥂", "🎯", "😂", "💥", "😱"];
@@ -113,6 +115,9 @@ function renderSurgeBar(state) {
   return `<div class="surge-bar" data-testid="surge-bar">⚡ ACID SURGE: ${chips}</div>`;
 }
 
+// Player profile characters (public/avatars/<key>.png)
+const AR_PROFILE_CHARS = [["oldbo", "Old Bo"], ["kim", "Kim"], ["macron", "Macron"], ["prichard", "Prichard"], ["karen", "Karen"], ["tinfoil", "Tinfoil Guy"], ["alice", "Alice"], ["tiggy_kid", "Tiggy Kid"]];
+
 function renderPlayerCard(p, isMe) {
   const av = p.avatar
     ? `<img class="avatar-img" src="${escapeHtml(p.avatar)}" alt="${escapeHtml(p.name)}" />`
@@ -194,6 +199,11 @@ function renderFuseBoardModal() {
           </div>
         </div>
 
+        <div class="fuse-row" data-testid="fuse-fairground">
+          <label>🎡 Subtle Fairground Ambience</label>
+          <div class="seg-group" id="aoaFairSlot"></div>
+        </div>
+
         <div class="fuse-row">
           <label>Cast Bots at Table</label>
           <div class="seg-group">
@@ -210,6 +220,10 @@ function renderFuseBoardModal() {
               <button type="button" class="btn btn-gold" id="btnSaveProfile">Save</button>
             </div>
             <input type="file" id="profilePicInput" accept="image/*" style="font-size:12px;color:var(--muted)" />
+            <div style="font-size:12px;color:var(--muted);margin-top:4px">Or pick a character:</div>
+            <div class="ar-char-grid" id="profileCharPick" data-testid="profile-char-pick" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
+              ${AR_PROFILE_CHARS.map(([k, label]) => `<button type="button" class="ar-char-opt" data-profile-char="${k}" data-testid="profile-char-${k}" style="display:flex;flex-direction:column;align-items:center;gap:2px;background:#ffffff12;border:2px solid ${ui.playerAvatar === "/avatars/" + k + ".png" ? "#ffd600" : "transparent"};border-radius:12px;color:#fff;font-size:11px;padding:4px;cursor:pointer"><img src="/avatars/${k}.png" alt="${label}" style="width:44px;height:44px;border-radius:50%;object-fit:cover" /><span>${label}</span></button>`).join("")}
+            </div>
           </div>
         ` : ""}
 
@@ -247,10 +261,12 @@ function renderFuseBoardModal() {
   modal.querySelectorAll("[data-fuse-auto]").forEach((b) => {
     b.onclick = () => socket.emit("settings:update", { autoSpin: b.getAttribute("data-fuse-auto") });
   });
+  mountFairgroundButton(aoa, modal.querySelector("#aoaFairSlot"), { slider: true });
   modal.querySelectorAll("[data-fuse-sound]").forEach((b) => {
     b.onclick = () => {
       const v = b.getAttribute("data-fuse-sound") === "true";
       setSoundEnabled(v);
+      setAoaSoundOn(v);
       socket.emit("settings:update", { soundEnabled: v });
     };
   });
@@ -270,6 +286,16 @@ function renderFuseBoardModal() {
       }
     };
   }
+  modal.querySelectorAll("[data-profile-char]").forEach((b) => {
+    b.onclick = () => {
+      const src = "/avatars/" + b.getAttribute("data-profile-char") + ".png";
+      ui.playerAvatar = src;
+      try { localStorage.setItem("ar_avatar", src); } catch {}
+      socket.emit("player:update", { avatar: src });
+      showToast("Profile pic updated");
+      renderFuseBoardModal();
+    };
+  });
   const picInput = document.getElementById("profilePicInput");
   if (picInput) {
     picInput.onchange = () => {
@@ -333,6 +359,7 @@ function buildPlayShell() {
         <div class="emoji-bar" data-testid="emoji-bar">
           ${EMOJIS.map((em) => `<button type="button" class="emoji-btn" data-emoji="${em}">${em}</button>`).join("")}
         </div>
+        <button type="button" class="invite-friend-btn" id="btnInviteFriend" data-testid="btn-invite-friend">📲 Invite Friend</button>
         <button type="button" class="btn" id="btnOpenFuse" data-testid="btn-open-fuse">⚙️ Fuse Board</button>
       </div>
     </header>
@@ -378,10 +405,11 @@ function buildPlayShell() {
 
   ui.wheel = new RouletteWheel(document.getElementById("wheelCanvas"));
   ui.shellBuilt = true;
+  bindInviteFriend();
 
   // Bind static controls
   document.getElementById("btnOpenFuse").onclick = () => { ui.showFuseBoard = true; renderFuseBoardModal(); };
-  document.getElementById("btnRebuy").onclick = () => { socket.emit("player:rebuy"); showToast("Topped up to 5,000 free Acid Chips!"); };
+  document.getElementById("btnRebuy").onclick = () => { aoa.playTokenDrop(); socket.emit("player:rebuy"); showToast("Topped up to 5,000 free Acid Chips!"); };
   document.getElementById("btnSpin").onclick = () => socket.emit("spin:start");
   document.getElementById("btnRebet").onclick = () => socket.emit("bet:rebet", (r) => {
     if (r && !r.ok) showToast(r.error || "Can't Repeat Bet right now.");
@@ -440,6 +468,8 @@ function updatePlayView() {
   const btnSpin = document.getElementById("btnSpin");
   btnSpin.disabled = state.phase === "spinning";
   btnSpin.textContent = state.phase === "spinning" ? "SPINNING..." : isResult ? "🎯 NEXT ROUND" : "🎯 SPIN WHEEL";
+  // OLL-330: gentle next-step pulse while waiting for the player (idle to start, bets placed, or next round)
+  btnSpin.classList.toggle("aoa-next-pulse", state.phase !== "spinning" && !btnSpin.disabled && (isBetting || isResult));
 
   document.getElementById("tabMat").classList.toggle("active", ui.matTab === "mat");
   document.getElementById("tabRacetrack").classList.toggle("active", ui.matTab === "racetrack");
@@ -456,7 +486,7 @@ function updatePlayView() {
       onPlaceBet: (betKey) => {
         socket.emit("bet:place", { betKey, amount: ui.selectedChip }, (res) => {
           if (res && !res.ok) showToast(res.error);
-          else playChipClink(CHIP_VALUES.indexOf(ui.selectedChip));
+          else playChipClink(CHIP_VALUES.indexOf(ui.selectedChip)); aoa.playCoinClink(2);
         });
       },
     });
@@ -469,7 +499,7 @@ function updatePlayView() {
       onPlaceRacetrack: (type, number) => {
         socket.emit("bet:racetrack", { type, number, chipValue: ui.selectedChip }, (res) => {
           if (res && !res.ok) showToast(res.error);
-          else { playChipClink(2); showToast(`Placed ${type.toUpperCase()} call bet!`); }
+          else { playChipClink(2); showToast(`Placed ${type.toUpperCase()} call bet!`); } aoa.playCoinClink(2);
         });
       },
     });
@@ -512,6 +542,7 @@ function buildTvShell() {
       <div class="brand">📺 ACID ROULETTE TV <span class="brand-sub">EUROPEAN SINGLE-ZERO</span></div>
       <div class="topbar-right">
         <button type="button" class="btn btn-spin" id="btnTvSpin" data-testid="btn-tv-spin" style="padding:7px 18px;font-size:14px">🎯 SPIN WHEEL</button>
+        <button type="button" class="invite-friend-btn" id="btnInviteFriend" data-testid="btn-invite-friend">📲 Invite Friend</button>
         <button type="button" class="btn" id="btnTvFuse" data-testid="btn-open-fuse">⚙️ Host Controls</button>
       </div>
     </header>
@@ -526,6 +557,13 @@ function buildTvShell() {
       </section>
 
       <section class="tv-center">
+        <!-- Big join QR on the TV lobby (before the first spin) and during result / open-betting gaps; hidden while the ball spins -->
+        <div class="tv-interval-qr" id="tvIntervalQr" data-testid="tv-interval-qr" hidden>
+          <div class="tv-interval-kicker" id="tvIntervalKicker">SCAN WITH PHONE TO PLAY</div>
+          <div id="tvIntervalQrMount"></div>
+          <div class="tv-interval-code">Room <b id="tvIntervalCode">----</b></div>
+          <div class="tv-interval-hint">Point your phone camera here · no login · no app install</div>
+        </div>
         <div class="tv-leaderboard">
           <h3>🏆 Table Players & Cast</h3>
           <div id="tvPlayers" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px"></div>
@@ -543,6 +581,7 @@ function buildTvShell() {
 
   ui.wheel = new RouletteWheel(document.getElementById("tvWheelCanvas"));
   ui.shellBuilt = true;
+  bindInviteFriend();
 
   document.getElementById("btnTvSpin").onclick = () => socket.emit("spin:start");
   document.getElementById("btnTvFuse").onclick = () => { ui.showFuseBoard = true; renderFuseBoardModal(); };
@@ -586,7 +625,29 @@ function updateTvView() {
   const sorted = [...state.players].sort((a, b) => Number(a.isBot) - Number(b.isBot) || b.chips - a.chips);
   document.getElementById("tvPlayers").innerHTML = sorted.map((p) => renderPlayerCard(p, false)).join("");
 
+  updateTvIntervalQr(state, handUrl);
+
   if (ui.showFuseBoard) renderFuseBoardModal();
+}
+
+function updateTvIntervalQr(state, handUrl) {
+  const box = document.getElementById("tvIntervalQr");
+  if (!box) return;
+  const lobby = state.phase === "betting" && !state.currentSpin;
+  const between = state.phase === "result";
+  const openBets = state.phase === "betting" && !!state.currentSpin;
+  const show = lobby || between || openBets;
+  box.hidden = !show;
+  if (!show) return;
+  document.getElementById("tvIntervalKicker").textContent = lobby
+    ? "SCAN WITH PHONE TO PLAY"
+    : between ? "RESULT IN · SCAN TO JOIN NEXT SPIN" : "BETS OPEN · SCAN TO JOIN THIS SPIN";
+  document.getElementById("tvIntervalCode").textContent = state.code;
+  const mount = document.getElementById("tvIntervalQrMount");
+  if (mount.dataset.url !== handUrl) {
+    mount.dataset.url = handUrl;
+    mount.innerHTML = renderQrSvg(handUrl, 300);
+  }
 }
 
 // ---------- /HAND (PORTRAIT PHONE PAD) ----------
@@ -599,7 +660,7 @@ function renderHandJoin() {
       <p style="margin:0;font-size:13px;color:var(--muted);text-align:center">Enter the 4-letter room code shown on the TV</p>
       <input type="text" id="joinCode" class="input-field code-input" maxlength="4" placeholder="CODE" value="${escapeHtml(ui.roomCode)}" data-testid="input-room-code" />
       <input type="text" id="joinName" class="input-field" maxlength="18" placeholder="Your Name" value="${escapeHtml(ui.playerName === "You" ? "" : ui.playerName)}" data-testid="input-player-name" />
-      <button type="button" class="btn btn-spin" id="btnJoinRoom" data-testid="btn-join-room">JOIN TABLE</button>
+      <button type="button" class="btn btn-spin aoa-next-pulse" id="btnJoinRoom" data-testid="btn-join-room">JOIN TABLE</button>
     </div>
   `;
 
@@ -615,6 +676,7 @@ function renderHandJoin() {
       ui.playerId = res.playerId;
       ui.state = res.state;
       ui.shellBuilt = false;
+      aoa.playTokenDrop(); // brass token drop on joining the TV room
       updateHandView();
     });
   };
@@ -629,6 +691,7 @@ function buildHandShell() {
       <div class="topbar-right">
         <div class="chip-wallet" data-testid="wallet-chips"><span class="coin-dot"></span><span id="handWallet">5,000</span></div>
         <button type="button" class="btn btn-acid" id="btnHandRebuy" data-testid="btn-rebuy" hidden>+5K</button>
+        <button type="button" class="invite-friend-btn" id="btnInviteFriend" data-testid="btn-invite-friend">📲 Invite</button>
         <button type="button" class="btn" id="btnHandFuse" data-testid="btn-open-fuse">⚙️</button>
       </div>
     </header>
@@ -667,8 +730,9 @@ function buildHandShell() {
   `;
 
   ui.shellBuilt = true;
+  bindInviteFriend();
   document.getElementById("btnHandFuse").onclick = () => { ui.showFuseBoard = true; renderFuseBoardModal(); };
-  document.getElementById("btnHandRebuy").onclick = () => { socket.emit("player:rebuy"); showToast("Topped up to 5,000 Acid Chips!"); };
+  document.getElementById("btnHandRebuy").onclick = () => { aoa.playTokenDrop(); socket.emit("player:rebuy"); showToast("Topped up to 5,000 Acid Chips!"); };
   document.getElementById("handSpin").onclick = () => socket.emit("spin:start");
   document.getElementById("handRebet").onclick = () => socket.emit("bet:rebet", (r) => {
     if (r && !r.ok) showToast(r.error || "Can't Repeat Bet right now.");
@@ -735,7 +799,7 @@ function updateHandView() {
       onPlaceBet: (betKey) => {
         socket.emit("bet:place", { betKey, amount: ui.selectedChip }, (res) => {
           if (res && !res.ok) showToast(res.error);
-          else playChipClink(CHIP_VALUES.indexOf(ui.selectedChip));
+          else playChipClink(CHIP_VALUES.indexOf(ui.selectedChip)); aoa.playCoinClink(2);
         });
       },
     });
@@ -748,7 +812,7 @@ function updateHandView() {
       onPlaceRacetrack: (type, number) => {
         socket.emit("bet:racetrack", { type, number, chipValue: ui.selectedChip }, (res) => {
           if (res && !res.ok) showToast(res.error);
-          else { playChipClink(2); showToast(`Placed ${type.toUpperCase()}!`); }
+          else { playChipClink(2); showToast(`Placed ${type.toUpperCase()}!`); } aoa.playCoinClink(2);
         });
       },
     });
@@ -784,6 +848,7 @@ function updateHandView() {
 socket.on("room:state", (state) => {
   ui.state = state;
   setSoundEnabled(state.settings?.soundEnabled !== false);
+  setAoaSoundOn(state.settings?.soundEnabled !== false);
 
   // Trigger wheel animation & sounds on phase transitions
   if (state.phase === "spinning" && state.currentSpin && ui.lastSpinHandled !== state.currentSpin.spinId) {
@@ -798,7 +863,9 @@ socket.on("room:state", (state) => {
     if (ui.wheel) ui.wheel.showResult(state.currentSpin.winningNumber, state.currentSpin.meta, state.currentSpin.surgeMultipliers);
     const me = getMe();
     if (me && me.lastWin > 0) {
-      playWinFanfare(!!me.lastSurgeHit || me.lastWin >= 1000);
+      const bigHit = !!me.lastSurgeHit || me.lastWin >= 1000;
+      playWinFanfare(bigHit);
+      if (bigHit) aoa.playCoinCascade(true); else aoa.playCoinClink(3);
     }
   }
   if (state.phase === "betting" && ui.wheel) {
@@ -826,6 +893,7 @@ function boot() {
         ui.roomCode = res.code;
         ui.playerId = res.playerId;
         ui.state = res.state;
+        aoa.playTokenDrop(); // brass token drop on sitting down at the table
         updatePlayView();
       }
     });
@@ -854,3 +922,11 @@ function boot() {
 }
 
 boot();
+
+// One-tap Invite Friend: shares the phone betting-pad join link for the current room.
+function bindInviteFriend() {
+  bindInviteButton(document.getElementById("btnInviteFriend"), "Acid Roulette", () => {
+    const code = (ui.state && ui.state.code) || ui.roomCode;
+    return code ? window.location.origin + "/hand?room=" + code : window.location.origin + "/play";
+  });
+}

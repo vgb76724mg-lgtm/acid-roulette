@@ -1,3 +1,7 @@
+// Player profile characters: only our own /avatars/<key>.png files are accepted as character picks.
+const PROFILE_CHAR_AVATARS = new Set(["oldbo", "kim", "macron", "prichard", "karen", "tinfoil", "alice", "tiggy_kid"].map((k) => "/avatars/" + k + ".png"));
+export function isProfileCharAvatar(a) { return typeof a === "string" && PROFILE_CHAR_AVATARS.has(a); }
+
 // Acid Roulette — Room & Socket.IO State Manager (FREE PLAY-MONEY ACID CHIPS ONLY)
 import {
   STARTING_CHIPS,
@@ -395,7 +399,7 @@ export function attachSocketIO(io) {
       if (typeof payload.name === "string" && payload.name.trim()) {
         p.name = payload.name.trim().slice(0, 18);
       }
-      if (typeof payload.avatar === "string" && payload.avatar.startsWith("data:image/") && payload.avatar.length < 180000) {
+      if (typeof payload.avatar === "string" && ((payload.avatar.startsWith("data:image/") && payload.avatar.length < 180000) || isProfileCharAvatar(payload.avatar))) {
         p.avatar = payload.avatar;
       } else if (payload.avatar === null) {
         p.avatar = null;

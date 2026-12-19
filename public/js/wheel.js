@@ -1,10 +1,12 @@
 // Acid Roulette — High-FPS HTML5 Canvas European Single-Zero Wheel
-import { playWheelTick, playBallDrop } from "./sfx.js?v=r4";
+import { playWheelTick, playBallDropClank, cancelBallDropClank } from "./sfx.js?v=r5";
 
 export const WHEEL_SEQUENCE = [
   0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10,
   5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26,
 ];
+
+export const BALL_SETTLE_T = 0.94; // ball rests in its pocket from here (radius 0.61)
 
 const RED_SET = new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
 
@@ -94,9 +96,23 @@ export class RouletteWheel {
     this.winningMeta = null;
     this.droppedSoundPlayed = false;
     this.lastTickSlot = -1;
+    // Schedule the rim-drop fret rattle + final pocket clank-click so the clank lands
+    // exactly when the ball visually settles in its pocket (t = 0.94 of the spin).
+    const lead = (remaining * BALL_SETTLE_T) / 1000;
+    this.droppedSoundPlayed = lead > 0.03 ? playBallDropClank(lead) : false;
   }
 
   showResult(winningNumber, meta, surgeMultipliers) {
+    if (this.spinning && this.spinData) {
+      // Result snapped the ball into its pocket early (clock skew / late join clamp).
+      const sd = this.spinData;
+      const t = (performance.now() - sd.startTime) / sd.duration;
+      if (t < BALL_SETTLE_T - 0.03) {
+        cancelBallDropClank(); // drop the pre-scheduled rattle/clank, the ball is snapping in now
+        playBallDropClank(0);
+      }
+      this.droppedSoundPlayed = true;
+    }
     this.winningNumber = winningNumber;
     this.winningMeta = meta;
     this.surgeMultipliers = surgeMultipliers || this.surgeMultipliers;
@@ -130,8 +146,8 @@ export class RouletteWheel {
         const bounce = Math.abs(Math.sin(dropT * Math.PI * 3.5)) * (1 - dropT) * 0.055;
         this.ballRadiusFrac = 0.85 - dropT * 0.24 + bounce;
         if (!this.droppedSoundPlayed && dropT > 0.15) {
-          this.droppedSoundPlayed = true;
-          playBallDrop();
+          // Fallback if audio was muted/locked when the spin started
+          this.droppedSoundPlayed = playBallDropClank(Math.max(0, ((BALL_SETTLE_T - t) * sd.duration) / 1000));
         }
       } else {
         this.ballRadiusFrac = 0.61;
