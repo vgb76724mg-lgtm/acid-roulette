@@ -95,7 +95,9 @@ function placeHint(btn, hint) {
   const de = document.documentElement;
   const vw = de.clientWidth || window.innerWidth, vh = de.clientHeight || window.innerHeight, m = 8;
   const hw = hint.offsetWidth, hh = hint.offsetHeight;
-  const below = r.bottom + 10 + hh <= vh - m || r.top - 10 - hh < m;
+  // Prefer placing ABOVE the Invite Friend button so it never covers Deal Round / Start Hand below the QR card.
+  const canAbove = r.top - 10 - hh >= m;
+  const below = !canAbove && (r.bottom + 10 + hh <= vh - m);
   let top = below ? r.bottom + 10 : r.top - hh - 10;
   top = Math.max(m, Math.min(top, vh - hh - m));
   let left = r.left + r.width / 2 - hw / 2;
@@ -109,77 +111,8 @@ function placeHint(btn, hint) {
 
 /** Attach the hint to an Invite Friend button. Returns a cleanup function (for React unmount). */
 export function attachInviteHint(btn) {
-  if (!btn || typeof window === "undefined" || typeof document === "undefined") return () => {};
-  if (inviteHintSeen()) return () => {};
-  const token = {};
-  let done = false;
-  let visibleMs = 0;
-  let lastTick = 0;
-  let poll = null;
-  let hideTimer = null;
-  let fadeTimer = null;
-  let hint = null;
-
-  const stopPoll = () => { if (poll) { clearInterval(poll); poll = null; } };
-  const removeHint = (fade) => {
-    const h = hint; hint = null;
-    if (!h) return;
-    if (fade) { h.classList.remove("show"); setTimeout(() => h.remove(), HINT_FADE_MS); }
-    else h.remove();
-  };
-  const onMove = () => { if (hint) placeHint(btn, hint); };
-
-  /** Dismiss now; mark=true means the phone has learned it, so never show again. */
-  const dismiss = (mark, fade = true) => {
-    if (mark) markInviteHintSeen();
-    done = true;
-    stopPoll();
-    if (hideTimer) clearTimeout(hideTimer);
-    if (fadeTimer) clearTimeout(fadeTimer);
-    removeHint(fade);
-    if (activeOwner === token) activeOwner = null;
-    btn.removeEventListener("click", onBtnClick);
-    window.removeEventListener("resize", onMove);
-    window.removeEventListener("scroll", onMove, true);
-  };
-  function onBtnClick() { dismiss(true); }
-
-  const show = () => {
-    if (done || inviteHintSeen() || (activeOwner && activeOwner !== token)) return;
-    activeOwner = token;
-    markInviteHintSeen(); // shown once: never repeats on this phone
-    stopPoll();
-    hint = document.createElement("div");
-    hint.className = "invite-hint";
-    hint.setAttribute("role", "status");
-    hint.setAttribute("data-testid", "invite-friend-hint");
-    hint.textContent = INVITE_HINT_TEXT;
-    document.body.appendChild(hint);
-    placeHint(btn, hint);
-    const h = hint;
-    requestAnimationFrame(() => { if (hint === h) h.classList.add("show"); });
-    h.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); dismiss(true); });
-    window.addEventListener("resize", onMove);
-    window.addEventListener("scroll", onMove, true);
-    hideTimer = setTimeout(() => dismiss(true), HINT_SHOW_MS);
-  };
-
-  // Count visible time only, so a button hidden in a closed drawer/menu doesn't burn the hint.
-  const tick = () => {
-    if (done) return;
-    if (inviteHintSeen()) { dismiss(false, false); return; }
-    const now = Date.now();
-    const dt = lastTick ? now - lastTick : 0;
-    lastTick = now;
-    if (activeOwner && activeOwner !== token) { visibleMs = 0; return; }
-    if (!isButtonVisible(btn)) { visibleMs = 0; return; }
-    visibleMs += dt;
-    if (visibleMs >= HINT_DELAY_MS) show();
-  };
-
-  btn.addEventListener("click", onBtnClick);
-  poll = setInterval(tick, 150);
-  lastTick = Date.now();
-
-  return () => { if (!done) dismiss(false, false); };
+  // Binned: the auto "Tap to text a mate your table link" bubble covered the room code. Never shown now.
+  void btn;
+  try { document.querySelectorAll(".invite-hint").forEach((h) => h.remove()); } catch { /* ignore */ }
+  return () => {};
 }

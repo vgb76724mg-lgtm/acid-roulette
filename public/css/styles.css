@@ -1192,7 +1192,7 @@ button, input {
 .tv-interval-hint { font-size: 13px; font-weight: 700; color: #444; text-align: center; }
 
 /* Once-per-phone first-time prompt on the Invite Friend button */
-.invite-hint{position:fixed;z-index:10050;box-sizing:border-box;max-width:min(250px,calc(100vw - 16px));background:#fff6d6;color:#1b1206;border:2px solid #1b1206;border-radius:12px;padding:8px 12px;font-weight:800;font-size:14px;line-height:1.25;text-align:center;box-shadow:0 4px 14px #000a;pointer-events:auto;cursor:pointer;opacity:0;transition:opacity .35s ease;font-family:inherit}
+.invite-hint{position:fixed;z-index:10050;box-sizing:border-box;max-width:min(250px,calc(100vw - 16px));background:#fff6d6;color:#1b1206;border:2px solid #1b1206;border-radius:12px;padding:8px 12px;font-weight:800;font-size:14px;line-height:1.25;text-align:center;box-shadow:0 4px 14px #000a;pointer-events:none;cursor:default;opacity:0;transition:opacity .35s ease;font-family:inherit}
 .invite-hint.show{opacity:1}
 .invite-hint::before{content:"";position:absolute;left:var(--arrow-x,50%);width:12px;height:12px;background:#fff6d6;border-left:2px solid #1b1206;border-top:2px solid #1b1206;transform:translateX(-50%) rotate(45deg)}
 .invite-hint[data-place="below"]::before{top:-8px}
@@ -1207,3 +1207,19 @@ button, input {
 }
 .aoa-next-pulse { animation: aoaNextPulse 1.8s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .aoa-next-pulse { animation: none; outline: 3px solid #ffd65a; outline-offset: 2px; } }
+
+/* OLL-334: one TV join QR at a time, fully on screen; 📱 QR header toggle */
+.tv-qr-panel[hidden] { display: none !important; }
+.tv-qr-toggle.on { outline: 3px solid var(--gold, #ffd23f); }
+body.tv-qr-forced .tv-interval-qr[hidden] { display: flex; }
+@media (max-width: 960px), (orientation: portrait) {
+  /* In normal flow under the header buttons (never covering SPIN / Invite / Host Controls / QR) */
+  .tv-layout { display: flex; flex-direction: column; }
+  .tv-center { order: -1; width: 100%; }
+  .tv-interval-qr:not([hidden]), body.tv-qr-forced .tv-interval-qr {
+    position: relative; left: auto; top: auto; transform: none; z-index: 3;
+    box-sizing: border-box; width: max-content; max-width: min(92vw, 360px); margin: 4px auto 12px;
+  }
+  .tv-interval-qr svg { width: min(280px, 72vw, 42vh) !important; height: min(280px, 72vw, 42vh) !important; }
+  .topbar-right { flex-wrap: wrap; justify-content: flex-end; }
+}

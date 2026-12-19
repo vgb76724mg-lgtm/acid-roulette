@@ -3,7 +3,7 @@ import { RouletteWheel, pocketColor } from "./wheel.js?v=r5";
 import { renderBettingMat, renderRacetrack, formatChipShort, chipColorClass } from "./mat.js?v=r4";
 import { qrSvgPath } from "./qr.js?v=r4";
 import { setSoundEnabled, playChipClink, playAcidSurgeZap, playWinFanfare } from "./sfx.js?v=r5";
-import { aoa, setAoaSoundOn, mountFairgroundButton } from "./aoaRoulette.js?v=aoa1";
+import { aoa, setAoaSoundOn, mountFairgroundButton, mountRouletteVolumePill } from "./aoaRoulette.js?v=aoa2";
 import { bindInviteButton } from "./inviteShare.js?v=r6";
 
 const CHIP_VALUES = [10, 25, 100, 500, 1000];
@@ -360,6 +360,7 @@ function buildPlayShell() {
           ${EMOJIS.map((em) => `<button type="button" class="emoji-btn" data-emoji="${em}">${em}</button>`).join("")}
         </div>
         <button type="button" class="invite-friend-btn" id="btnInviteFriend" data-testid="btn-invite-friend">📲 Invite Friend</button>
+        <span id="arVolSlotPlay" style="display:inline-flex;align-items:center"></span>
         <button type="button" class="btn" id="btnOpenFuse" data-testid="btn-open-fuse">⚙️ Fuse Board</button>
       </div>
     </header>
@@ -408,6 +409,7 @@ function buildPlayShell() {
   bindInviteFriend();
 
   // Bind static controls
+  mountRouletteVolumePill(document.getElementById("arVolSlotPlay"));
   document.getElementById("btnOpenFuse").onclick = () => { ui.showFuseBoard = true; renderFuseBoardModal(); };
   document.getElementById("btnRebuy").onclick = () => { aoa.playTokenDrop(); socket.emit("player:rebuy"); showToast("Topped up to 5,000 free Acid Chips!"); };
   document.getElementById("btnSpin").onclick = () => socket.emit("spin:start");
@@ -543,7 +545,9 @@ function buildTvShell() {
       <div class="topbar-right">
         <button type="button" class="btn btn-spin" id="btnTvSpin" data-testid="btn-tv-spin" style="padding:7px 18px;font-size:14px">🎯 SPIN WHEEL</button>
         <button type="button" class="invite-friend-btn" id="btnInviteFriend" data-testid="btn-invite-friend">📲 Invite Friend</button>
+        <span id="arVolSlotTv" style="display:inline-flex;align-items:center"></span>
         <button type="button" class="btn" id="btnTvFuse" data-testid="btn-open-fuse">⚙️ Host Controls</button>
+        <button type="button" class="btn tv-qr-toggle" id="btnTvQr" data-testid="tv-qr-toggle" title="Show / hide big join QR">📱 QR</button>
       </div>
     </header>
     <div class="stats-strip" id="tvStatsStrip"></div>
@@ -584,7 +588,13 @@ function buildTvShell() {
   bindInviteFriend();
 
   document.getElementById("btnTvSpin").onclick = () => socket.emit("spin:start");
+  mountRouletteVolumePill(document.getElementById("arVolSlotTv"));
   document.getElementById("btnTvFuse").onclick = () => { ui.showFuseBoard = true; renderFuseBoardModal(); };
+  document.getElementById("btnTvQr").onclick = () => {
+    const on = document.body.classList.toggle("tv-qr-forced");
+    document.getElementById("btnTvQr").classList.toggle("on", on);
+    if (ui.state) updateTvIntervalQr(ui.state, window.location.origin + "/hand?room=" + ui.state.code);
+  };
 }
 
 function updateTvView() {
@@ -636,7 +646,16 @@ function updateTvIntervalQr(state, handUrl) {
   const lobby = state.phase === "betting" && !state.currentSpin;
   const between = state.phase === "result";
   const openBets = state.phase === "betting" && !!state.currentSpin;
-  const show = lobby || between || openBets;
+  // Exactly ONE join QR: the side panel card on the wide-screen start menu; the big centred card on narrow/portrait
+  // start menus, between spins, and whenever the host taps 📱 QR. Never both.
+  const narrow = window.matchMedia("(max-width: 960px), (orientation: portrait)").matches;
+  const forced = document.body.classList.contains("tv-qr-forced");
+  const show = forced || (lobby ? narrow : between || openBets);
+  const panel = document.querySelector(".tv-qr-panel");
+  if (panel) panel.hidden = !(lobby && !narrow) || forced;
+  const tb = document.getElementById("btnTvQr");
+  if (tb) tb.classList.toggle("on", forced || show || (lobby && !narrow));
+  if (ui.qrPhase !== state.phase + String(!!state.currentSpin)) { ui.qrPhase = state.phase + String(!!state.currentSpin); if (forced && ui.qrPhaseSeen) { document.body.classList.remove("tv-qr-forced"); } ui.qrPhaseSeen = true; }
   box.hidden = !show;
   if (!show) return;
   document.getElementById("tvIntervalKicker").textContent = lobby
@@ -692,6 +711,7 @@ function buildHandShell() {
         <div class="chip-wallet" data-testid="wallet-chips"><span class="coin-dot"></span><span id="handWallet">5,000</span></div>
         <button type="button" class="btn btn-acid" id="btnHandRebuy" data-testid="btn-rebuy" hidden>+5K</button>
         <button type="button" class="invite-friend-btn" id="btnInviteFriend" data-testid="btn-invite-friend">📲 Invite</button>
+        <span id="arVolSlotHand" style="display:inline-flex;align-items:center"></span>
         <button type="button" class="btn" id="btnHandFuse" data-testid="btn-open-fuse">⚙️</button>
       </div>
     </header>
@@ -731,6 +751,7 @@ function buildHandShell() {
 
   ui.shellBuilt = true;
   bindInviteFriend();
+  mountRouletteVolumePill(document.getElementById("arVolSlotHand"));
   document.getElementById("btnHandFuse").onclick = () => { ui.showFuseBoard = true; renderFuseBoardModal(); };
   document.getElementById("btnHandRebuy").onclick = () => { aoa.playTokenDrop(); socket.emit("player:rebuy"); showToast("Topped up to 5,000 Acid Chips!"); };
   document.getElementById("handSpin").onclick = () => socket.emit("spin:start");
@@ -863,11 +884,28 @@ socket.on("room:state", (state) => {
     if (ui.wheel) ui.wheel.showResult(state.currentSpin.winningNumber, state.currentSpin.meta, state.currentSpin.surgeMultipliers);
     const me = getMe();
     if (me && me.lastWin > 0) {
+      ui.winStreak = (ui.winStreak || 0) + 1;
+      if (ui.winStreak >= 2) {
+        let hs = document.getElementById("aoa-hot-streak");
+        if (!hs) {
+          hs = document.createElement("div"); hs.id = "aoa-hot-streak"; hs.setAttribute("data-testid", "hot-streak-badge");
+          hs.style.cssText = "position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:10080;background:linear-gradient(135deg,#ff7a18,#ffd54f);color:#1a1004;font:800 14px/1.1 system-ui,sans-serif;padding:7px 14px;border-radius:999px;box-shadow:0 6px 20px rgba(0,0,0,.45);border:2px solid #fff3c4;pointer-events:none;transition:opacity .3s";
+          document.body.appendChild(hs);
+        }
+        hs.textContent = `🔥 Hot Streak! ×${ui.winStreak}`; hs.style.opacity = "1";
+        clearTimeout(hs._t); hs._t = setTimeout(() => { hs.style.opacity = "0"; }, 2600);
+      }
       const bigHit = !!me.lastSurgeHit || me.lastWin >= 1000;
       playWinFanfare(bigHit);
-      if (bigHit) aoa.playCoinCascade(true); else aoa.playCoinClink(3);
+      if (bigHit) { aoa.playCashDrawer(); aoa.playCoinTrough(12); } else aoa.playCoinClink(3);
+    } else if (me && me.totalBet > 0) {
+      ui.winStreak = 0;
     }
   }
+  if (state.phase === "betting" && ui.lastPhase === "result") {
+    aoa.playRoundSweep();
+  }
+  ui.lastPhase = state.phase;
   if (state.phase === "betting" && ui.wheel) {
     ui.wheel.setSurgeMultipliers({});
   }
