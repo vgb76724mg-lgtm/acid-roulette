@@ -1,0 +1,21 @@
+{
+  "name": "acid-roulette",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Acid Roulette — European Single-Zero TV & QR Phone Roulette (Free Play-Money Acid Chips)",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node server/roulette/test_roulette.js",
+    "e2e": "node verify/e2e.mjs"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0",
+    "playwright-core": "^1.52.0",
+    "pngjs": "^7.0.0"
+  }
+}

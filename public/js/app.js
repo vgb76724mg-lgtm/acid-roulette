@@ -1,0 +1,856 @@
+// Acid Roulette — Unified Client (/play, /tv, /hand) · FREE PLAY-MONEY ACID CHIPS ONLY
+import { RouletteWheel, pocketColor } from "./wheel.js?v=r4";
+import { renderBettingMat, renderRacetrack, formatChipShort, chipColorClass } from "./mat.js?v=r4";
+import { qrSvgPath } from "./qr.js?v=r4";
+import { setSoundEnabled, playChipClink, playAcidSurgeZap, playWinFanfare } from "./sfx.js?v=r4";
+
+const CHIP_VALUES = [10, 25, 100, 500, 1000];
+const EMOJIS = ["🔥", "🥂", "🎯", "😂", "💥", "😱"];
+
+const socket = window.io();
+
+const ui = {
+  route: normalizeRoute(window.location.pathname),
+  roomCode: new URLSearchParams(window.location.search).get("room")?.toUpperCase() || "",
+  playerId: null,
+  state: null,
+  selectedChip: 25,
+  matTab: "mat", // mat | racetrack
+  showFuseBoard: false,
+  playerName: localStorage.getItem("ar_name") || "You",
+  playerAvatar: localStorage.getItem("ar_avatar") || null,
+  lastSpinHandled: 0,
+  lastSettledHandled: 0,
+  wheel: null,
+  shellBuilt: false,
+};
+
+function normalizeRoute(p) {
+  if (p.startsWith("/tv")) return "tv";
+  if (p.startsWith("/hand")) return "hand";
+  if (p.startsWith("/play")) return "play";
+  return "lobby";
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => { el.hidden = true; }, 2400);
+}
+
+function spawnEmojiBurst({ emoji, playerName }) {
+  const layer = document.getElementById("emojiLayer");
+  if (!layer) return;
+  const node = document.createElement("div");
+  node.className = "emoji-float";
+  node.style.left = (15 + Math.random() * 70) + "%";
+  node.innerHTML = `<div>${escapeHtml(emoji)}</div><span>${escapeHtml(playerName || "")}</span>`;
+  layer.appendChild(node);
+  setTimeout(() => node.remove(), 2300);
+}
+
+function escapeHtml(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function canRepeatBet(isBetting, me) {
+  return !!isBetting && !!me && !!me.hasLastBets && !(me.totalBet > 0);
+}
+
+function getMe() {
+  if (!ui.state || !ui.playerId) return null;
+  return ui.state.players.find((p) => p.id === ui.playerId) || null;
+}
+
+function renderLegalBar() {
+  return `
+    <div class="legal-bar" data-testid="legal-banner">
+      <span>FREE PLAY-MONEY · NO REAL MONEY · ACID CHIPS ONLY</span>
+      <span class="legal-pill">EUROPEAN SINGLE-ZERO (0–36)</span>
+    </div>
+  `;
+}
+
+function renderStatsStrip(state) {
+  const hist = state.history || [];
+  const hc = state.hotCold || { hot: [], cold: [], stats: { redPct: 0, blackPct: 0, greenPct: 0 } };
+  const pills = hist.slice(0, 20).map((n, idx) => {
+    const col = pocketColor(n);
+    return `<span class="hist-pill hist-${col}${idx === 0 ? " is-latest" : ""}">${n}</span>`;
+  }).join("");
+
+  const hotHtml = hc.hot.map((h) => `<span class="hc-mini hist-${h.color}">${h.number}</span>`).join("");
+  const coldHtml = hc.cold.map((c) => `<span class="hc-mini hist-${c.color}">${c.number}</span>`).join("");
+
+  return `
+    <div class="history-marquee" data-testid="history-marquee">${pills}</div>
+    <div class="hot-cold-group" data-testid="hot-cold-strip">
+      <div class="hc-box"><span class="hc-label-hot">🔥 HOT</span>${hotHtml}</div>
+      <div class="hc-box"><span class="hc-label-cold">❄️ COLD</span>${coldHtml}</div>
+      <div class="hc-box">R ${hc.stats.redPct}% · B ${hc.stats.blackPct}% · 0 ${hc.stats.greenPct}%</div>
+    </div>
+  `;
+}
+
+function renderSurgeBar(state) {
+  const s = state.settings || {};
+  const mults = state.currentSpin?.surgeMultipliers || {};
+  const entries = Object.entries(mults);
+  if (!s.acidSurge) {
+    return `<div class="surge-bar" data-testid="surge-bar">Classic European Mode · Straight-Up pays <strong>35:1</strong></div>`;
+  }
+  if (entries.length === 0) {
+    return `<div class="surge-bar" data-testid="surge-bar">⚡ <strong>ACID SURGE ON</strong> · 1–3 lucky numbers boost up to <strong>250×</strong> on spin!</div>`;
+  }
+  const chips = entries.map(([n, m]) => `<span class="surge-chip">#${n} ⚡${m}×</span>`).join("");
+  return `<div class="surge-bar" data-testid="surge-bar">⚡ ACID SURGE: ${chips}</div>`;
+}
+
+function renderPlayerCard(p, isMe) {
+  const av = p.avatar
+    ? `<img class="avatar-img" src="${escapeHtml(p.avatar)}" alt="${escapeHtml(p.name)}" />`
+    : `<div class="avatar-fallback">${escapeHtml((p.name || "P").slice(0, 1).toUpperCase())}</div>`;
+  const winBadge = p.lastWin > 0
+    ? `<span class="player-win-badge">+${p.lastWin.toLocaleString()}${p.lastSurgeHit ? " ⚡" + p.lastSurgeHit.multiplier + "×" : ""}</span>`
+    : "";
+  return `
+    <div class="player-card${isMe ? " is-me" : ""}${p.lastWin > 0 ? " is-winner" : ""}">
+      ${winBadge}
+      ${av}
+      <div class="player-meta">
+        <div class="player-name">${escapeHtml(p.name)}${isMe ? " (You)" : ""}</div>
+        <div class="player-chips">🪙 ${p.chips.toLocaleString()} · Bet ${p.totalBet.toLocaleString()}</div>
+        ${p.speech ? `<div class="player-speech">“${escapeHtml(p.speech)}”</div>` : ""}
+      </div>
+    </div>
+  `;
+}
+
+function renderQrSvg(url, size = 210) {
+  const qr = qrSvgPath(url);
+  return `
+    <svg data-testid="tv-qr" data-url="${escapeHtml(url)}" width="${size}" height="${size}" viewBox="0 0 ${qr.size} ${qr.size}" shape-rendering="crispEdges" role="img" aria-label="QR code to join room" style="display:block;background:#fff;border-radius:10px">
+      <rect width="${qr.size}" height="${qr.size}" fill="#ffffff" />
+      <path d="${qr.d}" fill="#000000" />
+    </svg>
+  `;
+}
+
+function renderFuseBoardModal() {
+  const existing = document.getElementById("fuseModal");
+  if (!ui.showFuseBoard || !ui.state) {
+    if (existing) existing.remove();
+    return;
+  }
+  const s = ui.state.settings;
+  const me = getMe();
+
+  const html = `
+    <div class="modal-backdrop" id="fuseModal" data-testid="fuse-board-modal">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>⚡ Fuse Board Shortcuts</h2>
+          <button type="button" class="btn" id="btnCloseFuse" data-testid="btn-close-fuse">✕</button>
+        </div>
+
+        <div class="fuse-row">
+          <label>Spin Speed</label>
+          <div class="seg-group">
+            ${["dramatic", "normal", "quick"].map((sp) => `
+              <button type="button" class="seg-btn${s.spinSpeed === sp ? " active" : ""}" data-fuse-speed="${sp}" data-testid="fuse-speed-${sp}">${sp[0].toUpperCase() + sp.slice(1)}</button>
+            `).join("")}
+          </div>
+        </div>
+
+        <div class="fuse-row">
+          <label>⚡ Acid Surge (up to 250×)</label>
+          <div class="seg-group">
+            <button type="button" class="seg-btn${s.acidSurge ? " active" : ""}" data-fuse-surge="true" data-testid="fuse-surge-on">ON</button>
+            <button type="button" class="seg-btn${!s.acidSurge ? " active" : ""}" data-fuse-surge="false" data-testid="fuse-surge-off">OFF (35:1)</button>
+          </div>
+        </div>
+
+        <div class="fuse-row">
+          <label>Auto-Spin Timer</label>
+          <div class="seg-group">
+            ${["manual", "15s", "25s"].map((au) => `
+              <button type="button" class="seg-btn${s.autoSpin === au ? " active" : ""}" data-fuse-auto="${au}" data-testid="fuse-auto-${au}">${au === "manual" ? "Manual" : au}</button>
+            `).join("")}
+          </div>
+        </div>
+
+        <div class="fuse-row">
+          <label>Sound & Wheel Clatter</label>
+          <div class="seg-group">
+            <button type="button" class="seg-btn${s.soundEnabled ? " active" : ""}" data-fuse-sound="true" data-testid="fuse-sound-on">ON</button>
+            <button type="button" class="seg-btn${!s.soundEnabled ? " active" : ""}" data-fuse-sound="false" data-testid="fuse-sound-off">OFF</button>
+          </div>
+        </div>
+
+        <div class="fuse-row">
+          <label>Cast Bots at Table</label>
+          <div class="seg-group">
+            <button type="button" class="seg-btn${s.botsEnabled ? " active" : ""}" data-fuse-bots="true">ON</button>
+            <button type="button" class="seg-btn${!s.botsEnabled ? " active" : ""}" data-fuse-bots="false">OFF</button>
+          </div>
+        </div>
+
+        ${me ? `
+          <div class="fuse-row" style="flex-direction:column;align-items:stretch;gap:6px">
+            <label>Player Name & Profile Pic</label>
+            <div style="display:flex;gap:6px">
+              <input type="text" class="input-field" id="profileNameInput" value="${escapeHtml(me.name)}" maxlength="18" style="padding:7px 10px;font-size:13px" />
+              <button type="button" class="btn btn-gold" id="btnSaveProfile">Save</button>
+            </div>
+            <input type="file" id="profilePicInput" accept="image/*" style="font-size:12px;color:var(--muted)" />
+          </div>
+        ` : ""}
+
+        <div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px">
+          <button type="button" class="btn btn-danger" id="btnResetFuse" data-testid="btn-reset-fuse">↺ Reset Fuse Board</button>
+          <button type="button" class="btn btn-gold" id="btnDoneFuse">Done</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  if (existing) existing.outerHTML = html;
+  else document.body.insertAdjacentHTML("beforeend", html);
+
+  const modal = document.getElementById("fuseModal");
+  modal.onclick = (e) => {
+    if (e.target === modal) {
+      ui.showFuseBoard = false;
+      renderFuseBoardModal();
+    }
+  };
+  document.getElementById("btnCloseFuse").onclick = () => { ui.showFuseBoard = false; renderFuseBoardModal(); };
+  document.getElementById("btnDoneFuse").onclick = () => { ui.showFuseBoard = false; renderFuseBoardModal(); };
+  document.getElementById("btnResetFuse").onclick = () => {
+    socket.emit("settings:reset");
+    showToast("Fuse Board reset to defaults");
+  };
+
+  modal.querySelectorAll("[data-fuse-speed]").forEach((b) => {
+    b.onclick = () => socket.emit("settings:update", { spinSpeed: b.getAttribute("data-fuse-speed") });
+  });
+  modal.querySelectorAll("[data-fuse-surge]").forEach((b) => {
+    b.onclick = () => socket.emit("settings:update", { acidSurge: b.getAttribute("data-fuse-surge") === "true" });
+  });
+  modal.querySelectorAll("[data-fuse-auto]").forEach((b) => {
+    b.onclick = () => socket.emit("settings:update", { autoSpin: b.getAttribute("data-fuse-auto") });
+  });
+  modal.querySelectorAll("[data-fuse-sound]").forEach((b) => {
+    b.onclick = () => {
+      const v = b.getAttribute("data-fuse-sound") === "true";
+      setSoundEnabled(v);
+      socket.emit("settings:update", { soundEnabled: v });
+    };
+  });
+  modal.querySelectorAll("[data-fuse-bots]").forEach((b) => {
+    b.onclick = () => socket.emit("settings:update", { botsEnabled: b.getAttribute("data-fuse-bots") === "true" });
+  });
+
+  const saveBtn = document.getElementById("btnSaveProfile");
+  if (saveBtn) {
+    saveBtn.onclick = () => {
+      const v = document.getElementById("profileNameInput").value.trim();
+      if (v) {
+        ui.playerName = v;
+        localStorage.setItem("ar_name", v);
+        socket.emit("player:update", { name: v });
+        showToast("Profile name saved");
+      }
+    };
+  }
+  const picInput = document.getElementById("profilePicInput");
+  if (picInput) {
+    picInput.onchange = () => {
+      const file = picInput.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || "");
+        if (dataUrl.startsWith("data:image/")) {
+          ui.playerAvatar = dataUrl;
+          try { localStorage.setItem("ar_avatar", dataUrl); } catch {}
+          socket.emit("player:update", { avatar: dataUrl });
+          showToast("Profile pic updated");
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+  }
+}
+
+// ---------- LOBBY VIEW (/) ----------
+function renderLobby() {
+  const app = document.getElementById("app");
+  app.innerHTML = `
+    ${renderLegalBar()}
+    <div class="lobby-wrap">
+      <div style="font-size:44px">🎯</div>
+      <h1 style="margin:0;font-size:32px;color:var(--gold-bright)">ACID ROULETTE</h1>
+      <p style="margin:0;color:var(--muted)">European Single-Zero (0–36) · Optional ⚡ Acid Surge Multipliers · Free Play-Money Acid Chips</p>
+      <div class="lobby-cards">
+        <a class="lobby-card" href="/play" data-testid="link-play">
+          <div style="font-size:28px">🎰</div>
+          <strong>Play Solo + Cast</strong>
+          <span style="font-size:12px;color:var(--muted)">Instant table with Old Bo, Karen, Kim & crew</span>
+        </a>
+        <a class="lobby-card" href="/tv" data-testid="link-tv">
+          <div style="font-size:28px">📺</div>
+          <strong>Living-Room TV</strong>
+          <span style="font-size:12px;color:var(--muted)">Big spinning wheel + scannable QR code</span>
+        </a>
+        <a class="lobby-card" href="/hand" data-testid="link-hand">
+          <div style="font-size:28px">📱</div>
+          <strong>Phone Betting Pad</strong>
+          <span style="font-size:12px;color:var(--muted)">Join a TV room via QR or 4-letter code</span>
+        </a>
+      </div>
+    </div>
+  `;
+}
+
+// ---------- /PLAY SHELL & UPDATE ----------
+function buildPlayShell() {
+  const app = document.getElementById("app");
+  app.innerHTML = `
+    ${renderLegalBar()}
+    <header class="topbar">
+      <div class="brand">🎯 ACID ROULETTE <span class="brand-sub">SINGLE-ZERO</span></div>
+      <div class="topbar-right">
+        <div class="chip-wallet" data-testid="wallet-chips"><span class="coin-dot"></span><span id="walletVal">5,000</span></div>
+        <button type="button" class="btn btn-acid" id="btnRebuy" data-testid="btn-rebuy" hidden>+ Free Rebuy (5,000)</button>
+        <div class="emoji-bar" data-testid="emoji-bar">
+          ${EMOJIS.map((em) => `<button type="button" class="emoji-btn" data-emoji="${em}">${em}</button>`).join("")}
+        </div>
+        <button type="button" class="btn" id="btnOpenFuse" data-testid="btn-open-fuse">⚙️ Fuse Board</button>
+      </div>
+    </header>
+    <div class="stats-strip" id="statsStrip"></div>
+    <main class="play-layout">
+      <section class="wheel-panel">
+        <div class="wheel-canvas-wrap">
+          <canvas id="wheelCanvas" class="wheel-canvas" data-testid="wheel-canvas"></canvas>
+        </div>
+        <div id="calloutBanner" class="callout-banner" data-testid="callout-banner">Place your Acid Chips & tap SPIN!</div>
+        <div id="surgeWrap"></div>
+        <div id="winSplash" class="win-splash" data-testid="win-splash" hidden></div>
+        <div class="wheel-action-row" data-testid="wheel-action-row">
+          <button type="button" class="btn btn-repeat" id="btnRebet" data-testid="btn-rebet" aria-label="Repeat Bet" title="Repeat Bet — re-place your last spin's bets">↺ Repeat Bet</button>
+          <button type="button" class="btn btn-spin" id="btnSpin" data-testid="btn-spin">🎯 SPIN WHEEL</button>
+        </div>
+      </section>
+
+      <section class="table-panel">
+        <div class="mat-header">
+          <div class="tab-pills">
+            <button type="button" class="tab-pill active" id="tabMat" data-testid="tab-mat">Betting Mat</button>
+            <button type="button" class="tab-pill" id="tabRacetrack" data-testid="tab-racetrack">Racetrack & Neighbours</button>
+          </div>
+          <div style="font-size:12px;font-weight:800;color:var(--gold-bright)" id="totalBetLabel" data-testid="total-bet">Total Bet: 0</div>
+        </div>
+
+        <div class="felt-box" id="feltContainer"></div>
+
+        <div class="controls-bar">
+          <div class="chip-rack" id="chipRack" data-testid="chip-rack"></div>
+          <div class="action-btns">
+            <button type="button" class="btn" id="btnDouble" data-testid="btn-double">2× Double</button>
+            <button type="button" class="btn" id="btnUndo" data-testid="btn-undo">↶ Undo</button>
+            <button type="button" class="btn btn-danger" id="btnClear" data-testid="btn-clear">✕ Clear</button>
+          </div>
+        </div>
+
+        <div class="cast-strip" id="castStrip"></div>
+      </section>
+    </main>
+  `;
+
+  ui.wheel = new RouletteWheel(document.getElementById("wheelCanvas"));
+  ui.shellBuilt = true;
+
+  // Bind static controls
+  document.getElementById("btnOpenFuse").onclick = () => { ui.showFuseBoard = true; renderFuseBoardModal(); };
+  document.getElementById("btnRebuy").onclick = () => { socket.emit("player:rebuy"); showToast("Topped up to 5,000 free Acid Chips!"); };
+  document.getElementById("btnSpin").onclick = () => socket.emit("spin:start");
+  document.getElementById("btnRebet").onclick = () => socket.emit("bet:rebet", (r) => {
+    if (r && !r.ok) showToast(r.error || "Can't Repeat Bet right now.");
+    else { playChipClink(1); if (r && r.total) showToast(`↺ Repeat Bet — ${r.total.toLocaleString()} Acid Chips re-placed`); }
+  });
+  document.getElementById("btnDouble").onclick = () => socket.emit("bet:double", (r) => { if (r && !r.ok) showToast(r.error); else playChipClink(2); });
+  document.getElementById("btnUndo").onclick = () => { socket.emit("bet:undo"); playChipClink(-1); };
+  document.getElementById("btnClear").onclick = () => { socket.emit("bet:clear"); playChipClink(-2); };
+
+  document.getElementById("tabMat").onclick = () => { ui.matTab = "mat"; updatePlayView(); };
+  document.getElementById("tabRacetrack").onclick = () => { ui.matTab = "racetrack"; updatePlayView(); };
+
+  document.querySelectorAll("[data-emoji]").forEach((b) => {
+    b.onclick = () => socket.emit("emoji:send", { emoji: b.getAttribute("data-emoji") });
+  });
+
+  window.addEventListener("resize", () => { if (ui.state) updatePlayView(); });
+}
+
+function updatePlayView() {
+  if (!ui.state) return;
+  if (!ui.shellBuilt) buildPlayShell();
+
+  const state = ui.state;
+  const me = getMe();
+  const isBetting = state.phase === "betting";
+  const isResult = state.phase === "result";
+  const winNum = isResult && state.currentSpin ? state.currentSpin.winningNumber : null;
+  const surgeMults = state.currentSpin?.surgeMultipliers || {};
+
+  document.getElementById("walletVal").textContent = me ? me.chips.toLocaleString() : "0";
+  document.getElementById("btnRebuy").hidden = !(me && me.chips < 1000);
+  document.getElementById("totalBetLabel").textContent = "Total Bet: " + (me ? me.totalBet.toLocaleString() : "0");
+  document.getElementById("statsStrip").innerHTML = renderStatsStrip(state);
+  document.getElementById("surgeWrap").innerHTML = renderSurgeBar(state);
+
+  const banner = document.getElementById("calloutBanner");
+  banner.className = "callout-banner";
+  if (state.phase === "spinning") {
+    banner.textContent = "No more bets — ball is spinning!";
+  } else if (isResult && state.currentSpin) {
+    banner.textContent = state.currentSpin.meta.callout + (surgeMults[winNum] ? ` · ⚡${surgeMults[winNum]}× SURGE!` : "");
+    banner.classList.add("win-" + state.currentSpin.meta.color);
+  } else {
+    banner.textContent = "Place your Acid Chips & tap SPIN!";
+  }
+
+  const splash = document.getElementById("winSplash");
+  if (isResult && me && me.lastWin > 0) {
+    splash.hidden = false;
+    splash.textContent = `🎉 YOU WON ${me.lastWin.toLocaleString()} ACID CHIPS!${me.lastSurgeHit ? " ⚡ " + me.lastSurgeHit.multiplier + "× ACID SURGE!" : ""}`;
+  } else {
+    splash.hidden = true;
+  }
+
+  const btnSpin = document.getElementById("btnSpin");
+  btnSpin.disabled = state.phase === "spinning";
+  btnSpin.textContent = state.phase === "spinning" ? "SPINNING..." : isResult ? "🎯 NEXT ROUND" : "🎯 SPIN WHEEL";
+
+  document.getElementById("tabMat").classList.toggle("active", ui.matTab === "mat");
+  document.getElementById("tabRacetrack").classList.toggle("active", ui.matTab === "racetrack");
+
+  const felt = document.getElementById("feltContainer");
+  const orientation = window.innerWidth <= 640 ? "vertical" : "horizontal";
+  if (ui.matTab === "mat") {
+    renderBettingMat(felt, {
+      orientation,
+      bets: me ? me.bets : {},
+      surgeMultipliers: surgeMults,
+      winningNumber: winNum,
+      disabled: !isBetting,
+      onPlaceBet: (betKey) => {
+        socket.emit("bet:place", { betKey, amount: ui.selectedChip }, (res) => {
+          if (res && !res.ok) showToast(res.error);
+          else playChipClink(CHIP_VALUES.indexOf(ui.selectedChip));
+        });
+      },
+    });
+  } else {
+    renderRacetrack(felt, {
+      chipValue: ui.selectedChip,
+      disabled: !isBetting,
+      winningNumber: winNum,
+      surgeMultipliers: surgeMults,
+      onPlaceRacetrack: (type, number) => {
+        socket.emit("bet:racetrack", { type, number, chipValue: ui.selectedChip }, (res) => {
+          if (res && !res.ok) showToast(res.error);
+          else { playChipClink(2); showToast(`Placed ${type.toUpperCase()} call bet!`); }
+        });
+      },
+    });
+  }
+
+  // Chip rack
+  const rack = document.getElementById("chipRack");
+  rack.innerHTML = CHIP_VALUES.map((v) => `
+    <button type="button" class="rack-chip ${chipColorClass(v)}${ui.selectedChip === v ? " selected" : ""}" data-chip="${v}" data-testid="chip-${v}">${formatChipShort(v)}</button>
+  `).join("");
+  rack.querySelectorAll("[data-chip]").forEach((b) => {
+    b.onclick = () => {
+      ui.selectedChip = Number(b.getAttribute("data-chip"));
+      playChipClink(0);
+      updatePlayView();
+    };
+  });
+
+  {
+    const rb = document.getElementById("btnRebet");
+    const ready = canRepeatBet(isBetting, me);
+    rb.disabled = !ready;
+    rb.classList.toggle("is-ready", ready);
+  }
+  document.getElementById("btnDouble").disabled = !isBetting || !me || me.totalBet <= 0;
+  document.getElementById("btnUndo").disabled = !isBetting || !me?.canUndo;
+  document.getElementById("btnClear").disabled = !isBetting || !me || me.totalBet <= 0;
+
+  document.getElementById("castStrip").innerHTML = state.players.map((p) => renderPlayerCard(p, p.id === ui.playerId)).join("");
+
+  if (ui.showFuseBoard) renderFuseBoardModal();
+}
+
+// ---------- /TV SHELL & UPDATE ----------
+function buildTvShell() {
+  const app = document.getElementById("app");
+  app.innerHTML = `
+    ${renderLegalBar()}
+    <header class="topbar">
+      <div class="brand">📺 ACID ROULETTE TV <span class="brand-sub">EUROPEAN SINGLE-ZERO</span></div>
+      <div class="topbar-right">
+        <button type="button" class="btn btn-spin" id="btnTvSpin" data-testid="btn-tv-spin" style="padding:7px 18px;font-size:14px">🎯 SPIN WHEEL</button>
+        <button type="button" class="btn" id="btnTvFuse" data-testid="btn-open-fuse">⚙️ Host Controls</button>
+      </div>
+    </header>
+    <div class="stats-strip" id="tvStatsStrip"></div>
+    <main class="tv-layout">
+      <section class="tv-wheel-box">
+        <div class="wheel-canvas-wrap">
+          <canvas id="tvWheelCanvas" class="wheel-canvas" data-testid="wheel-canvas"></canvas>
+        </div>
+        <div id="tvCallout" class="callout-banner" data-testid="callout-banner" style="font-size:18px">Scan QR to place Acid Chips!</div>
+        <div id="tvSurgeWrap" style="width:100%"></div>
+      </section>
+
+      <section class="tv-center">
+        <div class="tv-leaderboard">
+          <h3>🏆 Table Players & Cast</h3>
+          <div id="tvPlayers" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px"></div>
+        </div>
+      </section>
+
+      <aside class="tv-qr-panel">
+        <div style="font-weight:900;font-size:14px;text-align:center">POINT PHONE CAMERA TO PLAY</div>
+        <div id="tvQrMount"></div>
+        <div class="tv-room-code" id="tvRoomCode" data-testid="tv-room-code">----</div>
+        <div style="font-size:11px;color:#444;text-align:center">No login · No app install · Free Acid Chips</div>
+      </aside>
+    </main>
+  `;
+
+  ui.wheel = new RouletteWheel(document.getElementById("tvWheelCanvas"));
+  ui.shellBuilt = true;
+
+  document.getElementById("btnTvSpin").onclick = () => socket.emit("spin:start");
+  document.getElementById("btnTvFuse").onclick = () => { ui.showFuseBoard = true; renderFuseBoardModal(); };
+}
+
+function updateTvView() {
+  if (!ui.state) return;
+  if (!ui.shellBuilt) buildTvShell();
+
+  const state = ui.state;
+  const isResult = state.phase === "result";
+  const winNum = isResult && state.currentSpin ? state.currentSpin.winningNumber : null;
+  const surgeMults = state.currentSpin?.surgeMultipliers || {};
+
+  document.getElementById("tvStatsStrip").innerHTML = renderStatsStrip(state);
+  document.getElementById("tvSurgeWrap").innerHTML = renderSurgeBar(state);
+  document.getElementById("tvRoomCode").textContent = state.code;
+
+  const handUrl = window.location.origin + "/hand?room=" + state.code;
+  const qrMount = document.getElementById("tvQrMount");
+  if (qrMount.dataset.url !== handUrl) {
+    qrMount.dataset.url = handUrl;
+    qrMount.innerHTML = renderQrSvg(handUrl, 210);
+  }
+
+  const callout = document.getElementById("tvCallout");
+  callout.className = "callout-banner";
+  if (state.phase === "spinning") {
+    callout.textContent = "NO MORE BETS — BALL SPINNING!";
+  } else if (isResult && state.currentSpin) {
+    callout.textContent = state.currentSpin.meta.callout + (surgeMults[winNum] ? ` · ⚡${surgeMults[winNum]}× SURGE!` : "");
+    callout.classList.add("win-" + state.currentSpin.meta.color);
+  } else {
+    callout.textContent = "PLACE YOUR BETS ON YOUR PHONE!";
+  }
+
+  const btnSpin = document.getElementById("btnTvSpin");
+  btnSpin.disabled = state.phase === "spinning";
+  btnSpin.textContent = state.phase === "spinning" ? "SPINNING..." : isResult ? "🎯 NEXT ROUND" : "🎯 SPIN WHEEL";
+
+  const sorted = [...state.players].sort((a, b) => Number(a.isBot) - Number(b.isBot) || b.chips - a.chips);
+  document.getElementById("tvPlayers").innerHTML = sorted.map((p) => renderPlayerCard(p, false)).join("");
+
+  if (ui.showFuseBoard) renderFuseBoardModal();
+}
+
+// ---------- /HAND (PORTRAIT PHONE PAD) ----------
+function renderHandJoin() {
+  const app = document.getElementById("app");
+  app.innerHTML = `
+    ${renderLegalBar()}
+    <div class="hand-join-card">
+      <h2 style="margin:0;color:var(--gold-bright);text-align:center">📱 Acid Roulette Pad</h2>
+      <p style="margin:0;font-size:13px;color:var(--muted);text-align:center">Enter the 4-letter room code shown on the TV</p>
+      <input type="text" id="joinCode" class="input-field code-input" maxlength="4" placeholder="CODE" value="${escapeHtml(ui.roomCode)}" data-testid="input-room-code" />
+      <input type="text" id="joinName" class="input-field" maxlength="18" placeholder="Your Name" value="${escapeHtml(ui.playerName === "You" ? "" : ui.playerName)}" data-testid="input-player-name" />
+      <button type="button" class="btn btn-spin" id="btnJoinRoom" data-testid="btn-join-room">JOIN TABLE</button>
+    </div>
+  `;
+
+  document.getElementById("btnJoinRoom").onclick = () => {
+    const code = document.getElementById("joinCode").value.trim().toUpperCase();
+    const name = document.getElementById("joinName").value.trim() || "Player";
+    if (code.length < 4) { showToast("Enter the 4-letter TV room code"); return; }
+    ui.playerName = name;
+    localStorage.setItem("ar_name", name);
+    socket.emit("room:join", { code, name, avatar: ui.playerAvatar }, (res) => {
+      if (!res || !res.ok) { showToast(res?.error || "Could not join room"); return; }
+      ui.roomCode = res.code;
+      ui.playerId = res.playerId;
+      ui.state = res.state;
+      ui.shellBuilt = false;
+      updateHandView();
+    });
+  };
+}
+
+function buildHandShell() {
+  const app = document.getElementById("app");
+  app.innerHTML = `
+    ${renderLegalBar()}
+    <header class="topbar">
+      <div class="brand">🎯 <span id="handRoomLabel">ROOM</span></div>
+      <div class="topbar-right">
+        <div class="chip-wallet" data-testid="wallet-chips"><span class="coin-dot"></span><span id="handWallet">5,000</span></div>
+        <button type="button" class="btn btn-acid" id="btnHandRebuy" data-testid="btn-rebuy" hidden>+5K</button>
+        <button type="button" class="btn" id="btnHandFuse" data-testid="btn-open-fuse">⚙️</button>
+      </div>
+    </header>
+    <div class="hand-shell">
+      <div id="handCallout" class="callout-banner" data-testid="callout-banner">Tap numbers to place Acid Chips</div>
+      <div id="handSurge"></div>
+      <div id="handWinSplash" class="win-splash" data-testid="win-splash" hidden></div>
+
+      <div class="mat-header">
+        <div class="tab-pills">
+          <button type="button" class="tab-pill active" id="handTabMat" data-testid="tab-mat">Mat</button>
+          <button type="button" class="tab-pill" id="handTabRt" data-testid="tab-racetrack">Racetrack</button>
+        </div>
+        <div style="font-size:12px;font-weight:800;color:var(--gold-bright)" id="handTotalBet" data-testid="total-bet">Bet: 0</div>
+      </div>
+
+      <div class="felt-box" id="handFelt"></div>
+
+      <div class="controls-bar" style="flex-direction:column;align-items:stretch">
+        <div class="chip-rack" id="handChipRack" style="justify-content:center" data-testid="chip-rack"></div>
+        <div class="action-btns" style="justify-content:space-between">
+          <button type="button" class="btn btn-repeat" id="handRebet" data-testid="btn-rebet" aria-label="Repeat Bet" title="Repeat Bet — re-place your last spin's bets">↺ Repeat</button>
+          <button type="button" class="btn" id="handDouble" data-testid="btn-double">2×</button>
+          <button type="button" class="btn" id="handUndo" data-testid="btn-undo">↶ Undo</button>
+          <button type="button" class="btn btn-danger" id="handClear" data-testid="btn-clear">✕</button>
+          <button type="button" class="btn btn-spin" id="handSpin" data-testid="btn-spin" style="padding:7px 14px;font-size:13px">🎯 SPIN</button>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:center">
+        <div class="emoji-bar" data-testid="emoji-bar">
+          ${EMOJIS.map((em) => `<button type="button" class="emoji-btn" data-emoji="${em}">${em}</button>`).join("")}
+        </div>
+      </div>
+    </div>
+  `;
+
+  ui.shellBuilt = true;
+  document.getElementById("btnHandFuse").onclick = () => { ui.showFuseBoard = true; renderFuseBoardModal(); };
+  document.getElementById("btnHandRebuy").onclick = () => { socket.emit("player:rebuy"); showToast("Topped up to 5,000 Acid Chips!"); };
+  document.getElementById("handSpin").onclick = () => socket.emit("spin:start");
+  document.getElementById("handRebet").onclick = () => socket.emit("bet:rebet", (r) => {
+    if (r && !r.ok) showToast(r.error || "Can't Repeat Bet right now.");
+    else { playChipClink(1); if (r && r.total) showToast(`↺ Repeat Bet — ${r.total.toLocaleString()} Acid Chips re-placed`); }
+  });
+  document.getElementById("handDouble").onclick = () => socket.emit("bet:double", (r) => { if (r && !r.ok) showToast(r.error); else playChipClink(2); });
+  document.getElementById("handUndo").onclick = () => { socket.emit("bet:undo"); playChipClink(-1); };
+  document.getElementById("handClear").onclick = () => { socket.emit("bet:clear"); playChipClink(-2); };
+  document.getElementById("handTabMat").onclick = () => { ui.matTab = "mat"; updateHandView(); };
+  document.getElementById("handTabRt").onclick = () => { ui.matTab = "racetrack"; updateHandView(); };
+
+  document.querySelectorAll("[data-emoji]").forEach((b) => {
+    b.onclick = () => socket.emit("emoji:send", { emoji: b.getAttribute("data-emoji") });
+  });
+}
+
+function updateHandView() {
+  if (!ui.state) return;
+  if (!ui.shellBuilt) buildHandShell();
+
+  const state = ui.state;
+  const me = getMe();
+  const isBetting = state.phase === "betting";
+  const isResult = state.phase === "result";
+  const winNum = isResult && state.currentSpin ? state.currentSpin.winningNumber : null;
+  const surgeMults = state.currentSpin?.surgeMultipliers || {};
+
+  document.getElementById("handRoomLabel").textContent = "ROOM " + state.code;
+  document.getElementById("handWallet").textContent = me ? me.chips.toLocaleString() : "0";
+  document.getElementById("btnHandRebuy").hidden = !(me && me.chips < 1000);
+  document.getElementById("handTotalBet").textContent = "Bet: " + (me ? me.totalBet.toLocaleString() : "0");
+  document.getElementById("handSurge").innerHTML = renderSurgeBar(state);
+
+  const callout = document.getElementById("handCallout");
+  callout.className = "callout-banner";
+  if (state.phase === "spinning") {
+    callout.textContent = "Watch the TV — ball is spinning!";
+  } else if (isResult && state.currentSpin) {
+    callout.textContent = state.currentSpin.meta.callout + (surgeMults[winNum] ? ` · ⚡${surgeMults[winNum]}×` : "");
+    callout.classList.add("win-" + state.currentSpin.meta.color);
+  } else {
+    callout.textContent = "Tap numbers to place Acid Chips";
+  }
+
+  const splash = document.getElementById("handWinSplash");
+  if (isResult && me && me.lastWin > 0) {
+    splash.hidden = false;
+    splash.textContent = `🎉 WON ${me.lastWin.toLocaleString()} ACID CHIPS!`;
+  } else {
+    splash.hidden = true;
+  }
+
+  document.getElementById("handTabMat").classList.toggle("active", ui.matTab === "mat");
+  document.getElementById("handTabRt").classList.toggle("active", ui.matTab === "racetrack");
+
+  const felt = document.getElementById("handFelt");
+  if (ui.matTab === "mat") {
+    renderBettingMat(felt, {
+      orientation: "vertical",
+      bets: me ? me.bets : {},
+      surgeMultipliers: surgeMults,
+      winningNumber: winNum,
+      disabled: !isBetting,
+      onPlaceBet: (betKey) => {
+        socket.emit("bet:place", { betKey, amount: ui.selectedChip }, (res) => {
+          if (res && !res.ok) showToast(res.error);
+          else playChipClink(CHIP_VALUES.indexOf(ui.selectedChip));
+        });
+      },
+    });
+  } else {
+    renderRacetrack(felt, {
+      chipValue: ui.selectedChip,
+      disabled: !isBetting,
+      winningNumber: winNum,
+      surgeMultipliers: surgeMults,
+      onPlaceRacetrack: (type, number) => {
+        socket.emit("bet:racetrack", { type, number, chipValue: ui.selectedChip }, (res) => {
+          if (res && !res.ok) showToast(res.error);
+          else { playChipClink(2); showToast(`Placed ${type.toUpperCase()}!`); }
+        });
+      },
+    });
+  }
+
+  const rack = document.getElementById("handChipRack");
+  rack.innerHTML = CHIP_VALUES.map((v) => `
+    <button type="button" class="rack-chip ${chipColorClass(v)}${ui.selectedChip === v ? " selected" : ""}" data-chip="${v}" data-testid="chip-${v}">${formatChipShort(v)}</button>
+  `).join("");
+  rack.querySelectorAll("[data-chip]").forEach((b) => {
+    b.onclick = () => {
+      ui.selectedChip = Number(b.getAttribute("data-chip"));
+      playChipClink(0);
+      updateHandView();
+    };
+  });
+
+  {
+    const rb = document.getElementById("handRebet");
+    const ready = canRepeatBet(isBetting, me);
+    rb.disabled = !ready;
+    rb.classList.toggle("is-ready", ready);
+  }
+  document.getElementById("handDouble").disabled = !isBetting || !me || me.totalBet <= 0;
+  document.getElementById("handUndo").disabled = !isBetting || !me?.canUndo;
+  document.getElementById("handClear").disabled = !isBetting || !me || me.totalBet <= 0;
+  document.getElementById("handSpin").disabled = state.phase === "spinning";
+
+  if (ui.showFuseBoard) renderFuseBoardModal();
+}
+
+// ---------- SOCKET LISTENERS ----------
+socket.on("room:state", (state) => {
+  ui.state = state;
+  setSoundEnabled(state.settings?.soundEnabled !== false);
+
+  // Trigger wheel animation & sounds on phase transitions
+  if (state.phase === "spinning" && state.currentSpin && ui.lastSpinHandled !== state.currentSpin.spinId) {
+    ui.lastSpinHandled = state.currentSpin.spinId;
+    if (state.settings.acidSurge && Object.keys(state.currentSpin.surgeMultipliers || {}).length > 0) {
+      playAcidSurgeZap();
+    }
+    if (ui.wheel) ui.wheel.startSpin(state.currentSpin);
+  }
+  if (state.phase === "result" && state.currentSpin && ui.lastSettledHandled !== state.currentSpin.spinId) {
+    ui.lastSettledHandled = state.currentSpin.spinId;
+    if (ui.wheel) ui.wheel.showResult(state.currentSpin.winningNumber, state.currentSpin.meta, state.currentSpin.surgeMultipliers);
+    const me = getMe();
+    if (me && me.lastWin > 0) {
+      playWinFanfare(!!me.lastSurgeHit || me.lastWin >= 1000);
+    }
+  }
+  if (state.phase === "betting" && ui.wheel) {
+    ui.wheel.setSurgeMultipliers({});
+  }
+
+  if (ui.route === "play") updatePlayView();
+  else if (ui.route === "tv") updateTvView();
+  else if (ui.route === "hand") updateHandView();
+});
+
+socket.on("emoji:burst", (payload) => {
+  spawnEmojiBurst(payload);
+});
+
+// ---------- BOOT ----------
+function boot() {
+  if (ui.route === "lobby") {
+    renderLobby();
+    return;
+  }
+  if (ui.route === "play") {
+    socket.emit("room:create", { mode: "solo", name: ui.playerName, avatar: ui.playerAvatar }, (res) => {
+      if (res?.ok) {
+        ui.roomCode = res.code;
+        ui.playerId = res.playerId;
+        ui.state = res.state;
+        updatePlayView();
+      }
+    });
+    return;
+  }
+  if (ui.route === "tv") {
+    if (ui.roomCode) {
+      socket.emit("room:join", { code: ui.roomCode, asTv: true }, (res) => {
+        if (res?.ok) { ui.state = res.state; updateTvView(); }
+        else {
+          socket.emit("room:create", { mode: "tv" }, (r2) => {
+            if (r2?.ok) { ui.roomCode = r2.code; ui.state = r2.state; updateTvView(); }
+          });
+        }
+      });
+    } else {
+      socket.emit("room:create", { mode: "tv" }, (res) => {
+        if (res?.ok) { ui.roomCode = res.code; ui.state = res.state; updateTvView(); }
+      });
+    }
+    return;
+  }
+  if (ui.route === "hand") {
+    renderHandJoin();
+  }
+}
+
+boot();
