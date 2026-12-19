@@ -1223,3 +1223,6 @@ body.tv-qr-forced .tv-interval-qr[hidden] { display: flex; }
   .tv-interval-qr svg { width: min(280px, 72vw, 42vh) !important; height: min(280px, 72vw, 42vh) !important; }
   .topbar-right { flex-wrap: wrap; justify-content: flex-end; }
 }
+
+/* OLL-352: invited friend waiting for the next spin at a 2+ human table */
+.angry-next{display:inline-block;margin-left:3px;font-size:10px;font-weight:900;padding:1px 5px;border-radius:999px;background:#b71c1c;color:#fff;white-space:nowrap}

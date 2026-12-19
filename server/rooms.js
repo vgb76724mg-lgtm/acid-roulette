@@ -106,6 +106,9 @@ function createRoom(io, mode = "solo") {
     autoSpinTimer: null,
     autoSpinEndsAt: null,
     createdAt: Date.now(),
+    // OLL-352: invited friends who land mid-spin while 2+ humans play wait (😠) for the next betting round.
+    waitingNext: new Map(), // playerId -> spinId they arrived during
+    notice: null,
   };
 
   // Bots place opening bets
@@ -135,8 +138,9 @@ function placeAllBotBets(room) {
   }
 }
 
-function serializePlayer(p) {
+function serializePlayer(p, room) {
   return {
+    waitingNext: !!(room && room.waitingNext && room.waitingNext.has(p.id) && room.phase !== "betting"),
     id: p.id,
     name: p.name,
     avatar: p.avatar || null,
@@ -156,7 +160,7 @@ function serializePlayer(p) {
 function buildRoomSnapshot(room) {
   const humans = [...room.players.values()].filter((p) => p.connected);
   const activeBots = room.settings.botsEnabled ? room.bots : [];
-  const allPlayers = [...humans, ...activeBots].map(serializePlayer);
+  const allPlayers = [...humans, ...activeBots].map((p) => serializePlayer(p, room));
   const hotCold = computeHotCold(room.history);
 
   // Aggregate table chips across all players for TV/play felt overview if needed
@@ -171,6 +175,7 @@ function buildRoomSnapshot(room) {
     hotCold,
     currentSpin: room.currentSpin,
     autoSpinEndsAt: room.autoSpinEndsAt,
+    notice: room.notice && Date.now() - room.notice.at < 6000 ? room.notice.text : null,
     realMoney: false,
   };
 }
@@ -291,6 +296,7 @@ function settleSpin(io, room) {
 
 function startNextBettingRound(io, room) {
   room.phase = "betting";
+  room.waitingNext.clear(); // waiting friends are in from this round
   for (const p of room.players.values()) {
     p.bets = {};
     p.betStack = [];
@@ -298,6 +304,26 @@ function startNextBettingRound(io, room) {
   placeAllBotBets(room);
   scheduleAutoSpinIfNeeded(io, room);
   broadcastRoom(io, room);
+}
+
+// OLL-352: friend lands mid-spin at a 1 human + House Players table -> refund unsettled bets, fresh betting round now.
+function freshRestartForFriend(io, room, name) {
+  if (room.spinTimer) { clearTimeout(room.spinTimer); room.spinTimer = null; }
+  if (room.resultTimer) { clearTimeout(room.resultTimer); room.resultTimer = null; }
+  clearAutoSpin(room);
+  const unsettled = room.phase === "spinning"; // bets are deducted when placed; settled (paid out) only in "result"
+  for (const p of [...room.players.values(), ...room.bots]) {
+    if (unsettled) p.chips += totalBetAmount(p.bets);
+    p.bets = {};
+    p.betStack = [];
+    p.lastWin = 0;
+    p.lastProfit = 0;
+    p.lastSurgeHit = null;
+  }
+  room.currentSpin = null;
+  room.waitingNext.clear();
+  room.notice = { text: "🔄 " + name + " joined — fresh round" + (unsettled ? ", bets refunded!" : "!"), at: Date.now() };
+  startNextBettingRound(io, room);
 }
 
 function cleanupRoomIfEmpty(room) {
@@ -335,7 +361,7 @@ export function attachSocketIO(io) {
         playerId = socket.id;
         room.players.set(playerId, {
           id: playerId,
-          name: String(payload.name || "You").slice(0, 18),
+          name: (() => { const n = String(payload.name || "").trim().slice(0, 18); return !n || /^(you|mate|player|guest)( \d+)?$/i.test(n) ? "Player 1" : n; })(), // OLL-352: friends never see another player labelled "You"
           avatar: payload.avatar || null,
           isBot: false,
           chips: STARTING_CHIPS,
@@ -370,10 +396,18 @@ export function attachSocketIO(io) {
         isTvClient = true;
         room.tvConnected = true;
       } else {
+        const humansBefore = [...room.players.values()].filter((p) => p.connected).length;
+        const midSpin = room.phase === "spinning" || room.phase === "result";
         playerId = socket.id;
+        let nm = String(payload.name || "Player").trim().slice(0, 18) || "Player";
+        if (payload.invite && /^(you|mate|player|guest)( \d+)?$/i.test(nm)) { // invited friend with no nickname: friendly guest name
+          const taken = new Set([...room.players.values()].map((p) => p.name));
+          let k = 2; while (taken.has("Mate " + k)) k++;
+          nm = "Mate " + k;
+        }
         room.players.set(playerId, {
           id: playerId,
-          name: String(payload.name || "Player").trim().slice(0, 18) || "Player",
+          name: nm,
           avatar: payload.avatar || null,
           isBot: false,
           chips: STARTING_CHIPS,
@@ -388,9 +422,16 @@ export function attachSocketIO(io) {
         });
       }
 
+      let restarted = false;
+      if (!payload.asTv && payload.invite) {
+        const humansBefore = [...room.players.values()].filter((p) => p.connected && p.id !== playerId).length;
+        const midSpin = room.phase === "spinning" || room.phase === "result";
+        if (midSpin && humansBefore === 1) { freshRestartForFriend(io, room, room.players.get(playerId).name); restarted = true; }
+        else if (midSpin && humansBefore >= 2) room.waitingNext.set(playerId, room.spinCount);
+      }
       const snap = buildRoomSnapshot(room);
-      if (typeof cb === "function") cb({ ok: true, code: room.code, playerId, state: snap });
-      broadcastRoom(io, room);
+      if (typeof cb === "function") cb({ ok: true, code: room.code, playerId, state: snap, restarted });
+      if (!restarted) broadcastRoom(io, room);
     });
 
     socket.on("player:update", (payload = {}) => {

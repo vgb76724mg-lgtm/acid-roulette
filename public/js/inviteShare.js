@@ -29,7 +29,7 @@ export async function shareInvite(game, url) {
 }
 export function inviteFeedback(r, url) {
   if (r === "shared") return "📲 Invite sent!";
-  if (r === "copied") return "✅ Link copied!";
+  if (r === "copied") return "Invite link copied — text it to your mate!";
   if (r === "failed") return "Copy this link: " + url;
   return null;
 }

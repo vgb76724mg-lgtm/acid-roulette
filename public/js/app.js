@@ -23,6 +23,8 @@ const ui = {
   showFuseBoard: false,
   playerName: localStorage.getItem("ar_name") || "You",
   playerAvatar: localStorage.getItem("ar_avatar") || null,
+  invited: new URLSearchParams(window.location.search).get("invite") === "1",
+  inviteError: "",
   lastSpinHandled: 0,
   lastSettledHandled: 0,
   wheel: null,
@@ -132,7 +134,7 @@ function renderPlayerCard(p, isMe) {
       ${winBadge}
       ${av}
       <div class="player-meta">
-        <div class="player-name">${escapeHtml(p.name)}${isMe ? " (You)" : ""}</div>
+        <div class="player-name">${escapeHtml(p.name)}${isMe ? " (You)" : ""}${p.waitingNext ? ` <span class="angry-next" data-testid="angry-next">😠 Next spin</span>` : ""}</div>
         <div class="player-chips">🪙 ${p.chips.toLocaleString()} · Bet ${p.totalBet.toLocaleString()}</div>
         ${p.speech ? `<div class="player-speech">“${escapeHtml(p.speech)}”</div>` : ""}
       </div>
@@ -319,6 +321,11 @@ function renderFuseBoardModal() {
 }
 
 // ---------- LOBBY VIEW (/) ----------
+function renderInviteGone() {
+  const app = document.getElementById("app");
+  app.innerHTML = `${renderLegalBar()}<div class="hand-join-card" data-testid="invite-gone"><h2 style="margin:0;color:var(--gold-bright);text-align:center">🎯 Acid Roulette</h2><p style="margin:0;text-align:center">${escapeHtml(ui.inviteError)} Ask your mate for a fresh invite.</p><a class="btn btn-spin" href="/play">🎯 Play Acid Roulette</a></div>`;
+}
+
 function renderLobby() {
   const app = document.getElementById("app");
   app.innerHTML = `
@@ -361,7 +368,7 @@ function buildPlayShell() {
         <div class="emoji-bar" data-testid="emoji-bar">
           ${EMOJIS.map((em) => `<button type="button" class="emoji-btn" data-emoji="${em}">${em}</button>`).join("")}
         </div>
-        <button type="button" class="invite-friend-btn" id="btnInviteFriend" data-testid="btn-invite-friend">📲 Invite Friend</button>
+        <button type="button" class="invite-friend-btn friend-nudge-inline" id="btnInviteFriend" data-testid="btn-invite-friend" title="+ Friend — text a mate your table link">+ Friend</button>
         <span id="arVolSlotPlay" style="display:inline-flex;align-items:center"></span>
         <button type="button" class="btn" id="btnOpenFuse" data-testid="btn-open-fuse">⚙️ Fuse Board</button>
       </div>
@@ -712,7 +719,7 @@ function buildHandShell() {
       <div class="topbar-right">
         <div class="chip-wallet" data-testid="wallet-chips"><span class="coin-dot"></span><span id="handWallet">5,000</span></div>
         <button type="button" class="btn btn-acid" id="btnHandRebuy" data-testid="btn-rebuy" hidden>+5K</button>
-        <button type="button" class="invite-friend-btn" id="btnInviteFriend" data-testid="btn-invite-friend">📲 Invite</button>
+        <button type="button" class="invite-friend-btn" id="btnInviteFriend" data-testid="btn-invite-friend" title="+ Friend — text a mate your table link">+ Friend</button>
         <span id="arVolSlotHand" style="display:inline-flex;align-items:center"></span>
         <button type="button" class="btn" id="btnHandFuse" data-testid="btn-open-fuse">⚙️</button>
       </div>
@@ -869,6 +876,7 @@ function updateHandView() {
 
 // ---------- SOCKET LISTENERS ----------
 socket.on("room:state", (state) => {
+  if (state && state.notice && state.notice !== ui.lastNotice) { ui.lastNotice = state.notice; setTimeout(() => showToast(state.notice), 50); }
   ui.state = state;
   setSoundEnabled(state.settings?.soundEnabled !== false);
   setAoaSoundOn(state.settings?.soundEnabled !== false);
@@ -932,6 +940,21 @@ function boot() {
     renderLobby();
     return;
   }
+  if (ui.route === "play" && /^[A-Z]{4}$/.test(ui.roomCode)) {
+    // OLL-352: direct-to-table friend invite — no home menu, no room code, no join form.
+    socket.emit("room:join", { code: ui.roomCode, name: ui.playerName, avatar: ui.playerAvatar, invite: true }, (res) => {
+      if (res?.ok) {
+        ui.roomCode = res.code;
+        ui.playerId = res.playerId;
+        ui.state = res.state;
+        updatePlayView();
+      } else {
+        ui.inviteError = (res && res.error) || "That table has closed.";
+        renderInviteGone();
+      }
+    });
+    return;
+  }
   if (ui.route === "play") {
     socket.emit("room:create", { mode: "solo", name: ui.playerName, avatar: ui.playerAvatar }, (res) => {
       if (res?.ok) {
@@ -972,6 +995,6 @@ boot();
 function bindInviteFriend() {
   bindInviteButton(document.getElementById("btnInviteFriend"), "Acid Roulette", () => {
     const code = (ui.state && ui.state.code) || ui.roomCode;
-    return code ? window.location.origin + "/hand?room=" + code : window.location.origin + "/play";
+    return code ? window.location.origin + "/play?room=" + code + "&invite=1" : window.location.origin + "/play";
   });
 }
