@@ -348,10 +348,10 @@ export function createAoaAudio(opts = {}) {
   function syncBed() {
     const should = wanted && state.fairOn && !hidden && unlocked;
     if (!should) { stopBed(); return; }
-    const c = ac(); if (!c || bed) return;
-    if (c.state !== "running") { c.resume().then(() => syncBed()).catch(() => {}); return; }
-    try { bed = buildBed(); stats.bedStarts++; } catch { bed = null; }
+    // Acid Roulette: the musical fairground bed is background music, removed (Gavin, 26 Dec 2026).
+    // Occasional fairground snippets (siren, till, glass collector) and coin/token sounds stay.
     listeners.forEach((l) => l());
+    return;
   }
 
   if (typeof window !== "undefined" && typeof document !== "undefined") {

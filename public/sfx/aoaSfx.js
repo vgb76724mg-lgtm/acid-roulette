@@ -163,6 +163,7 @@
     }
   }
   function bedStart(opts) {
+    return; // Acid Roulette: background music removed (Gavin, 26 Dec 2026)
     opts = opts || {};
     bed.gain = clamp(opts.gain == null ? 0.18 : opts.gain, 0.16, 0.20);
     if (bed.want) { bedSync(); return; }

@@ -20,9 +20,6 @@ export function mountRouletteVolumePill(host) {
     setVolume: (v) => { unlockAudio(); setMasterVolume(v); aoa.setFairground({}); },
     isMuted: () => getAudioSettings().muted,
     setMuted: (m) => { unlockAudio(); setLocalMuted(m); aoa.setFairground({}); },
-    getMusicOn: () => getAudioSettings().musicOn,
-    setMusicOn: (on) => { unlockAudio(); setMusicEnabled(on); },
-    musicLabel: "Casino lounge",
     aoa,
   });
 }

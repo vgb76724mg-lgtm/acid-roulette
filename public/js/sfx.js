@@ -103,6 +103,7 @@ if (typeof window !== "undefined") {
 
 /** 100% original soft Casino Lounge loop: warm Rhodes/pad 7th chords, upright bass, soft brush pulse (~84 BPM). */
 function startCasinoLounge() {
+  return; // Acid Roulette: background music removed (Gavin, 26 Dec 2026)
   if (musicTimer || !unlocked) return;
   const c = getCtx(true);
   if (!c || !musicFilter) return;

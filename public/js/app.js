@@ -10,14 +10,13 @@ import { getAudioSettings } from "./sfx.js?v=r5";
 import { pubBarHtml, bindPubBar, refreshPubBar, applyLobbyPubChoice, pubOwnerHtml, bindPubOwner, pubCardBits } from "./pubBotsUi.js?v=pub1";
 
 
-// ---- Shared bells / horns / crowd snippets + favourite original Perp Boy tune loop (26 Dec 2026, JS47) ----
+// ---- Shared bells / horns / crowd snippets (26 Dec 2026, JS47). Background music removed from Roulette at Gavin's request (26 Dec 2026). ----
 const aoaSfxApi = () => (typeof window !== "undefined" ? window.AoaSfx || null : null);
 const aoaLevel = () => { const g = getAudioSettings(); return g.muted ? 0 : g.volume; };
-const aoaMusicLevel = () => { const g = getAudioSettings(); return g.muted || !g.musicOn ? 0 : g.volume; };
-let aoaBedOn = false;
 function aoaSyncBed() {
+  // No background music on Roulette: make sure the rotating tune bed never runs.
   const a = aoaSfxApi(); if (!a) return;
-  try { a.configure({ level: aoaMusicLevel }); if (!aoaBedOn) { aoaBedOn = true; a.bedStart({ gain: 0.17 }); } } catch {}
+  try { if (a.state && a.state().bedWant && a.bedStop) a.bedStop(); } catch {}
 }
 function aoaStinger(fn) {
   const a = aoaSfxApi(); if (!a) return;
