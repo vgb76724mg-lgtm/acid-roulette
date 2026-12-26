@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="100%" height="100%" aria-label="Sparky Sid">
+      <defs><radialGradient id="bg" cx="0.4" cy="0.3" r="0.8"><stop offset="0" stop-color="#ffe082" /><stop offset="1" stop-color="#f57f17" /></radialGradient></defs>
+      <circle cx="60" cy="60" r="60" fill="url(#bg)" />
+      <path d="M10 120 Q16 98 42 94 L60 102 L78 94 Q104 98 110 120 Z" fill="#fdd835" stroke="#5d4037" stroke-width="2" />
+      <path d="M46 96 L60 104 L74 96" stroke="#90a4ae" stroke-width="4" fill="none" />
+      <path d="M30 48 L34 26 L42 38 L46 18 L54 34 L60 14 L66 34 L74 18 L78 38 L86 26 L90 48 Z" fill="#e65100" stroke="#7a2a00" stroke-width="2" />
+      
+    <ellipse cx="30" cy="62" rx="7" ry="9" fill="#f8d2b0" stroke="#3b2416" stroke-width="2" />
+    <ellipse cx="90" cy="62" rx="7" ry="9" fill="#f8d2b0" stroke="#3b2416" stroke-width="2" />
+    <path d="M32 52 Q32 22 60 22 Q88 22 88 52 Q88 86 60 92 Q32 86 32 52 Z" fill="#f8d2b0" stroke="#3b2416" stroke-width="2.5" />
+<circle cx="44" cy="66" r="1.3" fill="#c97b4a" /><circle cx="48" cy="70" r="1.3" fill="#c97b4a" /><circle cx="72" cy="66" r="1.3" fill="#c97b4a" /><circle cx="76" cy="70" r="1.3" fill="#c97b4a" /><circle cx="46" cy="72" r="1.3" fill="#c97b4a" /><circle cx="74" cy="72" r="1.3" fill="#c97b4a" />
+        <ellipse cx="48" cy="57" rx="6" ry="6.5" fill="#fff" stroke="#3b2416" stroke-width="1.5" />
+        <circle cx="48" cy="57.5" r="3" fill="#2b1a10" />
+        <path d="M66 58 Q72 53 78 58" stroke="#3b2416" stroke-width="2.5" fill="none" stroke-linecap="round" />
+        <path d="M41 48 L55 46" stroke="#bf360c" stroke-width="3" stroke-linecap="round" />
+        <path d="M65 45 L79 48" stroke="#bf360c" stroke-width="3" stroke-linecap="round" />
+        <path d="M60 59 Q57 69 62 70" stroke="#c48a66" stroke-width="2" fill="none" />
+        <path d="M46 76 Q60 88 75 75" stroke="#6d3b2a" stroke-width="3" fill="none" stroke-linecap="round" />
+      <rect x="34" y="36" width="52" height="10" rx="5" fill="#4fc3f7" opacity="0.85" stroke="#01579b" stroke-width="2" />
+      <path d="M34 41 L28 44 M86 41 L92 44" stroke="#01579b" stroke-width="3" />
+    </svg>

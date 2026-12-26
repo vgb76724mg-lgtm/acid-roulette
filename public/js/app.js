@@ -7,6 +7,7 @@ import { aoa, setAoaSoundOn, mountFairgroundButton, mountRouletteVolumePill } fr
 import { bindInviteButton } from "./inviteShare.js?v=r6";
 import { voiceSprinkle } from "./voiceSprinkle.js?v=v1";
 import { getAudioSettings } from "./sfx.js?v=r5";
+import { pubBarHtml, bindPubBar, refreshPubBar, applyLobbyPubChoice, pubOwnerHtml, bindPubOwner, pubCardBits } from "./pubBotsUi.js?v=pub1";
 
 const CHIP_VALUES = [10, 25, 100, 500, 1000];
 const EMOJIS = ["🔥", "🥂", "🎯", "😂", "💥", "😱"];
@@ -130,13 +131,14 @@ function renderPlayerCard(p, isMe) {
     ? `<span class="player-win-badge">+${p.lastWin.toLocaleString()}${p.lastSurgeHit ? " ⚡" + p.lastSurgeHit.multiplier + "×" : ""}</span>`
     : "";
   return `
-    <div class="player-card${isMe ? " is-me" : ""}${p.lastWin > 0 ? " is-winner" : ""}">
+    <div class="player-card${isMe ? " is-me" : ""}${p.lastWin > 0 ? " is-winner" : ""}${p.isPubBot ? " is-pub" : ""}"${p.isPubBot ? ` data-pub-bot="${escapeHtml(p.botKey)}"` : ""}>
       ${winBadge}
       ${av}
       <div class="player-meta">
         <div class="player-name">${escapeHtml(p.name)}${isMe ? " (You)" : ""}${p.waitingNext ? ` <span class="angry-next" data-testid="angry-next">😠 Next spin</span>` : ""}</div>
         <div class="player-chips">🪙 ${p.chips.toLocaleString()} · Bet ${p.totalBet.toLocaleString()}</div>
-        ${p.speech ? `<div class="player-speech">“${escapeHtml(p.speech)}”</div>` : ""}
+        ${p.speech && !p.isPubBot ? `<div class="player-speech">“${escapeHtml(p.speech)}”</div>` : ""}
+        ${pubCardBits(p)}
       </div>
     </div>
   `;
@@ -216,6 +218,8 @@ function renderFuseBoardModal() {
           </div>
         </div>
 
+        ${pubOwnerHtml(ui.state)}
+
         ${me ? `
           <div class="fuse-row" style="flex-direction:column;align-items:stretch;gap:6px">
             <label>Player Name & Profile Pic</label>
@@ -274,6 +278,7 @@ function renderFuseBoardModal() {
       socket.emit("settings:update", { soundEnabled: v });
     };
   });
+  bindPubOwner(socket, modal, renderFuseBoardModal, showToast);
   modal.querySelectorAll("[data-fuse-bots]").forEach((b) => {
     b.onclick = () => socket.emit("settings:update", { botsEnabled: b.getAttribute("data-fuse-bots") === "true" });
   });
@@ -351,6 +356,7 @@ function renderLobby() {
           <span style="font-size:12px;color:var(--muted)">Join a TV room via QR or 4-letter code</span>
         </a>
       </div>
+      ${pubBarHtml("lobby", null)}
     </div>
   `;
 }
@@ -408,12 +414,14 @@ function buildPlayShell() {
           </div>
         </div>
 
+        ${pubBarHtml("play", ui.state)}
         <div class="cast-strip" id="castStrip"></div>
       </section>
     </main>
   `;
 
   ui.wheel = new RouletteWheel(document.getElementById("wheelCanvas"));
+  bindPubBar(socket);
   ui.shellBuilt = true;
   bindInviteFriend();
 
@@ -540,6 +548,7 @@ function updatePlayView() {
   document.getElementById("btnClear").disabled = !isBetting || !me || me.totalBet <= 0;
 
   document.getElementById("castStrip").innerHTML = state.players.map((p) => renderPlayerCard(p, p.id === ui.playerId)).join("");
+  refreshPubBar(socket, "play", state);
 
   if (ui.showFuseBoard) renderFuseBoardModal();
 }
@@ -579,6 +588,7 @@ function buildTvShell() {
         </div>
         <div class="tv-leaderboard">
           <h3>🏆 Table Players & Cast</h3>
+          ${pubBarHtml("tv", ui.state)}
           <div id="tvPlayers" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px"></div>
         </div>
       </section>
@@ -593,6 +603,7 @@ function buildTvShell() {
   `;
 
   ui.wheel = new RouletteWheel(document.getElementById("tvWheelCanvas"));
+  bindPubBar(socket);
   ui.shellBuilt = true;
   bindInviteFriend();
 
@@ -643,6 +654,7 @@ function updateTvView() {
 
   const sorted = [...state.players].sort((a, b) => Number(a.isBot) - Number(b.isBot) || b.chips - a.chips);
   document.getElementById("tvPlayers").innerHTML = sorted.map((p) => renderPlayerCard(p, false)).join("");
+  refreshPubBar(socket, "tv", state);
 
   updateTvIntervalQr(state, handUrl);
 
@@ -966,6 +978,7 @@ function boot() {
         ui.state = res.state;
         aoa.playTokenDrop(); // brass token drop on sitting down at the table
         updatePlayView();
+        applyLobbyPubChoice(socket);
       }
     });
     return;
@@ -976,13 +989,13 @@ function boot() {
         if (res?.ok) { ui.state = res.state; updateTvView(); }
         else {
           socket.emit("room:create", { mode: "tv" }, (r2) => {
-            if (r2?.ok) { ui.roomCode = r2.code; ui.state = r2.state; updateTvView(); }
+            if (r2?.ok) { ui.roomCode = r2.code; ui.state = r2.state; updateTvView(); applyLobbyPubChoice(socket); }
           });
         }
       });
     } else {
       socket.emit("room:create", { mode: "tv" }, (res) => {
-        if (res?.ok) { ui.roomCode = res.code; ui.state = res.state; updateTvView(); }
+        if (res?.ok) { ui.roomCode = res.code; ui.state = res.state; updateTvView(); applyLobbyPubChoice(socket); }
       });
     }
     return;

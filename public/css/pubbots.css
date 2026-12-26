@@ -1,0 +1,41 @@
+/* ===== 1-tap Pub Table House Bots (26 Dec 2026, JS47) ===== */
+.pub-bot-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; padding: 7px 9px; border-radius: 12px; background: linear-gradient(180deg, rgba(74, 42, 20, .75), rgba(32, 18, 10, .85)); border: 1px solid rgba(224, 190, 104, .45); position: relative; z-index: 1; }
+.lobby-wrap .pub-bot-bar { justify-content: center; margin-top: 14px; }
+.pub-bot-title { font-weight: 900; font-size: 12px; color: #ffe08a; letter-spacing: .04em; text-transform: uppercase; margin-right: 2px; }
+.pub-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .08); color: #fff; font-weight: 800; font-size: 13px; cursor: pointer; text-decoration: none; white-space: nowrap; }
+.pub-btn.pub-fill { background: linear-gradient(180deg, #ffd970, #e5a922); color: #1a1100; border-color: #ffe89e; font-weight: 900; }
+.pub-btn:disabled { opacity: .62; cursor: default; filter: saturate(.6); }
+.pub-count { font-size: 12px; font-weight: 800; color: #ccff66; }
+.player-card.is-pub { border-color: rgba(255, 213, 79, .55); align-items: flex-start; }
+.player-card.is-pub .avatar-img { border: 3px solid #ffd54f; box-shadow: 0 0 0 2px #5d3a00; width: 42px; height: 42px; background: #fff; }
+.pub-bet-line { font-size: 10.5px; color: #f3e6c4; margin-top: 2px; line-height: 1.25; overflow-wrap: anywhere; }
+.pub-paid { color: #ccff66; }
+.pub-bubble { display: inline-block; margin-top: 4px; padding: 3px 8px; border-radius: 10px 10px 10px 2px; background: #fff8e1; color: #2b1a10; font-size: 11px; font-weight: 800; line-height: 1.25; animation: pubPop .25s ease-out; max-width: 100%; }
+.pub-bubble-near { background: #ffe0b2; }
+.pub-bubble-loss { background: #eceff1; }
+@keyframes pubPop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.pub-dial { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+.pub-pin-err { color: #ff8a80; font-weight: 800; font-size: 12px; }
+@media (max-width: 520px) { .pub-btn { font-size: 12px; padding: 6px 10px; } .pub-bot-title { width: 100%; } }
+/* TV: when the big join QR card is up between spins, sit the player list beside it so Pub Regulars stay visible */
+@media (min-width: 1100px) and (orientation: landscape) {
+  body.ar-route-tv .tv-center:has(> .tv-interval-qr:not([hidden])):has([data-pub-bot]) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start; }
+  body.ar-route-tv .tv-center:has(> .tv-interval-qr:not([hidden])):has([data-pub-bot]) > .tv-interval-qr { margin: 0; }
+  body.ar-route-tv .tv-center:has(> .tv-interval-qr:not([hidden])):has([data-pub-bot]) .tv-interval-qr svg { width: min(250px, 32vh); height: min(250px, 32vh); }
+  body.ar-route-tv .tv-leaderboard #tvPlayers:has([data-pub-bot]) { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)) !important; }
+}
+.pub-bot-bar.tv .pub-btn { padding: 5px 10px; font-size: 12px; min-height: 32px; }
+@media (min-width: 1100px) and (orientation: landscape) {
+  body.ar-route-tv .tv-layout:has(> .tv-qr-panel[hidden]):has([data-pub-bot]) { grid-template-columns: minmax(340px, 440px) 1fr; }
+}
+/* Compact TV pub-regular cards so all 5 fit a 1280x720 TV */
+@media (min-width: 961px) {
+  body.ar-route-tv .tv-leaderboard:has([data-pub-bot]) { padding: 10px; gap: 6px; }
+  body.ar-route-tv #tvPlayers:has([data-pub-bot]) { gap: 6px !important; }
+  body.ar-route-tv .player-card.is-pub { padding: 5px 8px; gap: 7px; }
+  body.ar-route-tv .player-card.is-pub .avatar-img { width: 34px; height: 34px; border-width: 2px; }
+  body.ar-route-tv .player-card.is-pub .player-name { font-size: 12.5px; }
+  body.ar-route-tv .player-card.is-pub .pub-bet-line { font-size: 10px; }
+  body.ar-route-tv .player-card.is-pub .pub-bubble { margin-top: 2px; padding: 2px 7px; font-size: 10.5px; }
+  body.ar-route-tv .pub-bot-bar.tv { margin: 2px 0 4px; padding: 5px 7px; }
+}

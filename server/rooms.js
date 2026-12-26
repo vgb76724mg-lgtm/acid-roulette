@@ -15,6 +15,7 @@ import {
   planRepeatBet,
 } from "./roulette/engine.js";
 import { CAST_BOTS, generateBotBets, pickBotLine } from "./roulette/bots.js";
+import { PUB_PACE_MS, PUB_OWNER_PIN, PUB_MAX, drawFromBag, generatePubBets, pickPubLine, isNearMiss, describeBets, isReservedBotName } from "./roulette/pubBots.js";
 
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const rooms = new Map();
@@ -109,6 +110,15 @@ function createRoom(io, mode = "solo") {
     // OLL-352: invited friends who land mid-spin while 2+ humans play wait (😠) for the next betting round.
     waitingNext: new Map(), // playerId -> spinId they arrived during
     notice: null,
+    // 1-tap Pub Table House Bots (26 Dec 2026)
+    pubBots: [],
+    pubBag: [],
+    pubCap: PUB_MAX,
+    pubPace: "pub",
+    pubBanterOn: true,
+    pubTimers: [],
+    pubSpeechTimer: null,
+    castParked: null,
   };
 
   // Bots place opening bets
@@ -160,7 +170,18 @@ function serializePlayer(p, room) {
 function buildRoomSnapshot(room) {
   const humans = [...room.players.values()].filter((p) => p.connected);
   const activeBots = room.settings.botsEnabled ? room.bots : [];
-  const allPlayers = [...humans, ...activeBots].map((p) => serializePlayer(p, room));
+  const pub = room.pubBots || [];
+  const allPlayers = [...humans, ...activeBots, ...pub].map((p) => serializePlayer(p, room));
+  for (const sp of allPlayers) {
+    const src = pub.find((b) => b.id === sp.id);
+    if (src) {
+      sp.isPubBot = true;
+      sp.botKey = src.botKey;
+      sp.betSummary = describeBets(src.bets);
+      sp.pending = !!src.pending;
+      sp.speechKind = src.speechKind || "";
+    }
+  }
   const hotCold = computeHotCold(room.history);
 
   // Aggregate table chips across all players for TV/play felt overview if needed
@@ -176,6 +197,11 @@ function buildRoomSnapshot(room) {
     currentSpin: room.currentSpin,
     autoSpinEndsAt: room.autoSpinEndsAt,
     notice: room.notice && Date.now() - room.notice.at < 6000 ? room.notice.text : null,
+    pubBots: (room.pubBots || []).length,
+    pubCap: room.pubCap,
+    pubPace: room.pubPace,
+    pubBanterOn: room.pubBanterOn,
+    castParked: room.castParked !== null,
     realMoney: false,
   };
 }
@@ -211,6 +237,7 @@ function scheduleAutoSpinIfNeeded(io, room) {
 function triggerSpin(io, room) {
   if (room.phase !== "betting") return;
   clearAutoSpin(room);
+  flushPubBets(room); // pub regulars who had not dropped chips yet do so before no-more-bets
   room.phase = "spinning";
   room.spinCount++;
 
@@ -284,6 +311,8 @@ function settleSpin(io, room) {
     }
   }
 
+  settlePubBots(io, room, winningNumber, surgeMultipliers, acidSurge);
+
   broadcastRoom(io, room);
 
   if (room.resultTimer) clearTimeout(room.resultTimer);
@@ -302,6 +331,7 @@ function startNextBettingRound(io, room) {
     p.betStack = [];
   }
   placeAllBotBets(room);
+  schedulePubBets(io, room);
   scheduleAutoSpinIfNeeded(io, room);
   broadcastRoom(io, room);
 }
@@ -312,7 +342,8 @@ function freshRestartForFriend(io, room, name) {
   if (room.resultTimer) { clearTimeout(room.resultTimer); room.resultTimer = null; }
   clearAutoSpin(room);
   const unsettled = room.phase === "spinning"; // bets are deducted when placed; settled (paid out) only in "result"
-  for (const p of [...room.players.values(), ...room.bots]) {
+  clearPubTimers(room);
+  for (const p of [...room.players.values(), ...room.bots, ...(room.pubBots || [])]) {
     if (unsettled) p.chips += totalBetAmount(p.bets);
     p.bets = {};
     p.betStack = [];
@@ -332,8 +363,162 @@ function cleanupRoomIfEmpty(room) {
     if (room.spinTimer) clearTimeout(room.spinTimer);
     if (room.resultTimer) clearTimeout(room.resultTimer);
     clearAutoSpin(room);
+    clearPubTimers(room);
+    if (room.pubSpeechTimer) clearTimeout(room.pubSpeechTimer);
     rooms.delete(room.code);
   }
+}
+
+
+// ================= 1-tap Pub Table House Bots (26 Dec 2026, JS47) =================
+function clearPubTimers(room) {
+  for (const t of room.pubTimers || []) clearTimeout(t);
+  room.pubTimers = [];
+}
+
+function makePubBot(reg) {
+  return {
+    id: "pub-" + reg.key,
+    botKey: reg.key,
+    name: reg.name,
+    avatar: "/avatars/pub/" + reg.key + ".svg",
+    isBot: true,
+    isPubBot: true,
+    reg,
+    chips: STARTING_CHIPS,
+    bets: {},
+    betStack: [],
+    lastBets: {},
+    lastWin: 0,
+    lastProfit: 0,
+    lastSurgeHit: null,
+    speech: "",
+    speechKind: "",
+    pending: false,
+    connected: true,
+  };
+}
+
+function placeOnePubBet(bot) {
+  if (bot.chips < 500) bot.chips = STARTING_CHIPS; // free fun-chip top-up, never real money
+  const bets = generatePubBets(bot.reg, bot.chips);
+  const cost = totalBetAmount(bets);
+  bot.chips -= cost;
+  bot.bets = bets;
+  bot.pending = false;
+  bot.lastWin = 0;
+  bot.lastProfit = 0;
+  bot.lastSurgeHit = null;
+}
+
+/** Stagger pub bets across the betting window according to the owner pace dial. */
+function schedulePubBets(io, room) {
+  clearPubTimers(room);
+  const bots = room.pubBots || [];
+  const gap = PUB_PACE_MS[room.pubPace] || PUB_PACE_MS.pub;
+  bots.forEach((bot, i) => {
+    bot.bets = {};
+    bot.pending = true;
+    bot.speech = "";
+    bot.speechKind = "";
+    const t = setTimeout(() => {
+      if (room.phase !== "betting" || !room.pubBots.includes(bot)) return;
+      placeOnePubBet(bot);
+      broadcastRoom(io, room);
+    }, Math.round(gap * (i + 1) * (0.8 + Math.random() * 0.4)));
+    room.pubTimers.push(t);
+  });
+}
+
+function flushPubBets(room) {
+  clearPubTimers(room);
+  for (const bot of room.pubBots || []) if (bot.pending) placeOnePubBet(bot);
+}
+
+function settlePubBots(io, room, winningNumber, surgeMultipliers, acidSurge) {
+  const bots = room.pubBots || [];
+  if (!bots.length) return;
+  const results = [];
+  for (const bot of bots) {
+    const res = evaluateBets(bot.bets, winningNumber, { acidSurge, surgeMultipliers });
+    bot.chips += res.totalReturn;
+    bot.lastWin = res.totalReturn;
+    bot.lastProfit = res.netProfit;
+    bot.lastSurgeHit = res.surgeHit;
+    bot.speech = "";
+    bot.speechKind = "";
+    results.push({ bot, res });
+  }
+  if (!room.pubBanterOn) return;
+  // Short banter: winners first, then near-misses, then the odd grumble. Max 2 bubbles per spin so it never spams.
+  const winners = results.filter((r) => r.res.totalReturn > 0).sort((a, b) => b.res.totalReturn - a.res.totalReturn);
+  const nears = results.filter((r) => r.res.totalReturn <= 0 && isNearMiss(r.bot.bets, winningNumber));
+  const losers = results.filter((r) => r.res.totalReturn <= 0 && !nears.includes(r));
+  const chosen = [];
+  for (const r of winners) if (chosen.length < 2) chosen.push([r, "win"]);
+  for (const r of nears) if (chosen.length < 2) chosen.push([r, "near"]);
+  if (chosen.length < 1 && losers.length && Math.random() < 0.6) chosen.push([losers[Math.floor(Math.random() * losers.length)], "loss"]);
+  for (const [r, kind] of chosen) {
+    r.bot.speech = pickPubLine(r.bot.reg, kind);
+    r.bot.speechKind = kind;
+  }
+  if (room.pubSpeechTimer) clearTimeout(room.pubSpeechTimer);
+  room.pubSpeechTimer = setTimeout(() => { // bubbles fade after ~2.8s
+    room.pubSpeechTimer = null;
+    if (!rooms.has(room.code)) return;
+    for (const b of room.pubBots) { b.speech = ""; b.speechKind = ""; }
+    broadcastRoom(io, room);
+  }, 2800);
+}
+
+function addPubBots(io, room, target) {
+  const want = Math.min(room.pubCap, Math.max(0, target));
+  let added = 0;
+  while (room.pubBots.length < want) {
+    const reg = drawFromBag(room.pubBag, room.pubBots.map((b) => b.botKey));
+    if (!reg || isReservedBotName(reg.name)) break;
+    const bot = makePubBot(reg);
+    room.pubBots.push(bot);
+    if (room.phase === "betting") {
+      bot.pending = true;
+      const gap = PUB_PACE_MS[room.pubPace] || PUB_PACE_MS.pub;
+      const t = setTimeout(() => {
+        if (room.phase !== "betting" || !room.pubBots.includes(bot) || !bot.pending) return;
+        placeOnePubBet(bot);
+        broadcastRoom(io, room);
+      }, Math.round(gap * (0.6 + Math.random() * 0.5)));
+      room.pubTimers.push(t);
+    }
+    added++;
+  }
+  if (room.pubBots.length && room.castParked === null) {
+    // Declutter: the original cast steps aside while the pub regulars are at the table.
+    room.castParked = room.settings.botsEnabled;
+    room.settings.botsEnabled = false;
+    for (const b of room.bots) { if (room.phase === "betting") b.chips += totalBetAmount(b.bets); b.bets = {}; b.speech = ""; }
+  }
+  broadcastRoom(io, room);
+  return added;
+}
+
+function removeOnePubBot(room) {
+  const bot = room.pubBots.pop();
+  if (bot && room.phase === "betting") bot.chips += totalBetAmount(bot.bets);
+  return bot;
+}
+
+function restoreCast(room) {
+  if (room.castParked === null) return;
+  room.settings.botsEnabled = !!room.castParked;
+  room.castParked = null;
+  if (room.phase === "betting") placeAllBotBets(room);
+}
+
+function clearPubBots(io, room) {
+  clearPubTimers(room);
+  while (room.pubBots.length) removeOnePubBot(room);
+  restoreCast(room);
+  broadcastRoom(io, room);
 }
 
 export function roomCount() {
@@ -633,6 +818,41 @@ export function attachSocketIO(io) {
         playerName: p ? p.name : "Host",
         emoji,
       });
+    });
+
+    // ---- 1-tap Pub Table House Bots ----
+    socket.on("pub:fill", () => {
+      if (!currentRoom) return;
+      addPubBots(io, currentRoom, currentRoom.pubCap);
+    });
+    socket.on("pub:add", () => {
+      if (!currentRoom) return;
+      addPubBots(io, currentRoom, currentRoom.pubBots.length + 1);
+    });
+    socket.on("pub:clear", () => {
+      if (!currentRoom) return;
+      clearPubBots(io, currentRoom);
+    });
+    socket.on("pub:settings", (payload = {}, cb) => {
+      const reply = (o) => { if (typeof cb === "function") cb(o); };
+      if (!currentRoom) return reply({ ok: false, error: "No room" });
+      if (String(payload.pin ?? "") !== PUB_OWNER_PIN) {
+        socket.emit("pub:error", { error: "Owner PIN needed for House Bot settings" });
+        return reply({ ok: false, error: "Owner PIN needed" });
+      }
+      const room = currentRoom;
+      if (Number.isInteger(payload.cap)) {
+        room.pubCap = Math.max(1, Math.min(PUB_MAX, payload.cap));
+        while (room.pubBots.length > room.pubCap) removeOnePubBot(room);
+        if (!room.pubBots.length) restoreCast(room);
+      }
+      if (PUB_PACE_MS[payload.pace]) room.pubPace = payload.pace;
+      if (typeof payload.banter === "boolean") {
+        room.pubBanterOn = payload.banter;
+        if (!payload.banter) for (const b of room.pubBots) { b.speech = ""; b.speechKind = ""; }
+      }
+      broadcastRoom(io, room);
+      reply({ ok: true, pubCap: room.pubCap, pubPace: room.pubPace, pubBanterOn: room.pubBanterOn });
     });
 
     socket.on("disconnect", () => {

@@ -6,7 +6,7 @@
   "description": "Acid Roulette — European Single-Zero TV & QR Phone Roulette (Free Play-Money Acid Chips)",
   "scripts": {
     "start": "node server/index.js",
-    "test": "node server/roulette/test_roulette.js",
+    "test": "node server/roulette/test_roulette.js && node server/roulette/test_pub_bots.js",
     "e2e": "node verify/e2e.mjs"
   },
   "dependencies": {
