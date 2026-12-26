@@ -9,6 +9,24 @@ import { voiceSprinkle } from "./voiceSprinkle.js?v=v1";
 import { getAudioSettings } from "./sfx.js?v=r5";
 import { pubBarHtml, bindPubBar, refreshPubBar, applyLobbyPubChoice, pubOwnerHtml, bindPubOwner, pubCardBits } from "./pubBotsUi.js?v=pub1";
 
+
+// ---- Shared bells / horns / crowd snippets + favourite original Perp Boy tune loop (26 Dec 2026, JS47) ----
+const aoaSfxApi = () => (typeof window !== "undefined" ? window.AoaSfx || null : null);
+const aoaLevel = () => { const g = getAudioSettings(); return g.muted ? 0 : g.volume; };
+const aoaMusicLevel = () => { const g = getAudioSettings(); return g.muted || !g.musicOn ? 0 : g.volume; };
+let aoaBedOn = false;
+function aoaSyncBed() {
+  const a = aoaSfxApi(); if (!a) return;
+  try { a.configure({ level: aoaMusicLevel }); if (!aoaBedOn) { aoaBedOn = true; a.bedStart({ gain: 0.17 }); } } catch {}
+}
+function aoaStinger(fn) {
+  const a = aoaSfxApi(); if (!a) return;
+  try { a.configure({ level: aoaLevel }); fn(a); } catch {}
+  aoaSyncBed();
+}
+["pointerdown", "touchend", "keydown"].forEach((t) => window.addEventListener(t, () => aoaSyncBed(), { passive: true }));
+let aoaMissFlip = 0;
+
 const CHIP_VALUES = [10, 25, 100, 500, 1000];
 const EMOJIS = ["🔥", "🥂", "🎯", "😂", "💥", "😱"];
 
@@ -923,10 +941,12 @@ socket.on("room:state", (state) => {
       const bigHit = !!me.lastSurgeHit || me.lastWin >= 1000;
       playWinFanfare(bigHit);
       const straightHit = !!(state.currentSpin && me.bets && Number(me.bets["straight:" + state.currentSpin.winningNumber]) > 0);
-      if (bigHit || straightHit) aoa.playJackpot(); // jackpot combo: brass bell + siren whoop + till ka-ching + coin trough
-      else { aoa.playCashDrawer(); aoa.playCoinClink(4); } // vintage pub till "ka-ching!" on every normal win
+      if (bigHit || straightHit) { aoa.playJackpot(); aoaStinger((a) => a.playPair("jackpot", "airhorn", { gain: 0.32, gain2: 0.28 })); } // jackpot combo: brass bell + siren whoop + till ka-ching + coin trough
+      else { aoa.playCashDrawer(); aoa.playCoinClink(4); aoaStinger((a) => a.playAlternate("rlWin", "bellWin", "tennis", { gain: 0.28 })); } // vintage pub till "ka-ching!" on every normal win
     } else if (me && me.totalBet > 0) {
       ui.winStreak = 0;
+      aoaMissFlip++;
+      if (aoaMissFlip % 2 === 0) aoaStinger((a) => a.play("slideDown", { gain: 0.22, category: "miss", cooldown: 12000 })); // occasional soft no-win whistle
       // ...and now and then when a cast character at the table wins big and you didn't.
       const castWin = (state.players || []).find((p) => p.isBot && p.lastWin > 0 && /oldbo|karen/.test(String(p.avatar || "")));
       if (castWin) voiceSprinkle.sprinkle({ isMuted: () => getAudioSettings().muted, getVolume: () => getAudioSettings().volume, prefer: /karen/.test(String(castWin.avatar)) ? "karen" : "oldbo", chance: 0.35 });
