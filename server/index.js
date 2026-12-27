@@ -37,6 +37,24 @@ app.get("/api/feedback", (_q, res) => {
   res.set("Cache-Control", "no-store").json({ count: feedbackVotes.length, summary, recent: feedbackVotes.slice(-50).reverse() });
 });
 
+// 1-tap "Save to Contacts" card (vCard 3.0, CRLF line endings for iOS Contacts). Public Hub link only (JS47).
+const AOA_VCARD = [
+  "BEGIN:VCARD",
+  "VERSION:3.0",
+  "N:;Arcades on Acid — Acid Roulette;;;",
+  "FN:Arcades on Acid — Acid Roulette",
+  "ORG:Arcades on Acid",
+  "URL:https://arcades-on-acid-hub.onrender.com/?game=roulette",
+  "NOTE:Acid Roulette & free pub arcade games — tap the link to pick your game! (JS47)",
+  "END:VCARD",
+  ""
+].join("\r\n");
+app.get("/arcades-on-acid.vcf", (_req, res) => {
+  res.setHeader("Content-Type", "text/vcard; charset=utf-8");
+  res.setHeader("Content-Disposition", 'inline; filename="arcades-on-acid.vcf"');
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.send(AOA_VCARD);
+});
 app.use(express.static(publicDir, { index: false, maxAge: "10m" }));
 
 app.get(["/", "/play", "/tv", "/hand"], (_req, res) => {

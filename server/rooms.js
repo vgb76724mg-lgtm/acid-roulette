@@ -1,8 +1,36 @@
 // Player profile characters: only our own /avatars/<key>.png files are accepted as character picks.
 const PROFILE_CHAR_AVATARS = new Set(["oldbo", "kim", "macron", "prichard", "karen", "tinfoil", "alice", "tiggy_kid"].map((k) => "/avatars/" + k + ".png"));
+import { aoaLinkFrom, aoaOpen, aoaSync, aoaClose, aoaBeat, aoaTopup, AOA_TABLE_BEAT_MS } from "./aoaTableWallet.js";
 export function isProfileCharAvatar(a) { return typeof a === "string" && PROFILE_CHAR_AVATARS.has(a); }
 
 // Acid Roulette — Room & Socket.IO State Manager (FREE PLAY-MONEY ACID CHIPS ONLY)
+
+// ===== AOA SOLO PAUSE (OLL-553, 27 Dec 2026, JS47). Isolated helper: while a SOLO table is paused from the pause menu,
+// gameplay timers that fall due are held and run on resume with the time they had left.
+const aoaPauseRooms = new WeakSet();
+const aoaHeldTimers = new WeakMap();
+function aoaSetTimeout(room, fn, ms) {
+  const due = Date.now() + (Number(ms) || 0);
+  return setTimeout(function aoaTick() {
+    if (room && aoaPauseRooms.has(room)) {
+      const list = aoaHeldTimers.get(room) || [];
+      list.push({ fn, left: Math.max(0, due - Date.now()) });
+      aoaHeldTimers.set(room, list);
+      return;
+    }
+    fn();
+  }, ms);
+}
+function aoaSetPaused(room, on) {
+  if (!room) return;
+  if (on) { aoaPauseRooms.add(room); return; }
+  if (!aoaPauseRooms.has(room)) return;
+  aoaPauseRooms.delete(room);
+  const list = aoaHeldTimers.get(room) || [];
+  aoaHeldTimers.delete(room);
+  for (const h of list) aoaSetTimeout(room, h.fn, h.left);
+}
+// ===== end AOA SOLO PAUSE =====
 import {
   STARTING_CHIPS,
   isValidBetKey,
@@ -206,7 +234,16 @@ function buildRoomSnapshot(room) {
   };
 }
 
+// AOA TABLE WALLET (shared wallet): chips a seat owns = chips + bets riding in an unsettled spin.
+function aoaWealth(room, p) {
+  if (!p) return 0;
+  return p.chips + (room.phase === "result" ? 0 : totalBetAmount(p.bets));
+}
+function aoaSyncRoom(room) {
+  for (const p of room.players.values()) if (p.aoa) void aoaSync(p.aoa, aoaWealth(room, p));
+}
 function broadcastRoom(io, room) {
+  aoaSyncRoom(room);
   io.to("room:" + room.code).emit("room:state", buildRoomSnapshot(room));
 }
 
@@ -225,7 +262,7 @@ function scheduleAutoSpinIfNeeded(io, room) {
   if (mode !== "15s" && mode !== "25s") return;
   const delayMs = mode === "15s" ? 15000 : 25000;
   room.autoSpinEndsAt = Date.now() + delayMs;
-  room.autoSpinTimer = setTimeout(() => {
+  room.autoSpinTimer = aoaSetTimeout(room, () => {
     room.autoSpinTimer = null;
     room.autoSpinEndsAt = null;
     if (room.phase === "betting" && rooms.has(room.code)) {
@@ -269,7 +306,7 @@ function triggerSpin(io, room) {
   broadcastRoom(io, room);
 
   if (room.spinTimer) clearTimeout(room.spinTimer);
-  room.spinTimer = setTimeout(() => {
+  room.spinTimer = aoaSetTimeout(room, () => {
     room.spinTimer = null;
     settleSpin(io, room);
   }, durationMs);
@@ -316,7 +353,7 @@ function settleSpin(io, room) {
   broadcastRoom(io, room);
 
   if (room.resultTimer) clearTimeout(room.resultTimer);
-  room.resultTimer = setTimeout(() => {
+  room.resultTimer = aoaSetTimeout(room, () => {
     room.resultTimer = null;
     if (!rooms.has(room.code)) return;
     startNextBettingRound(io, room);
@@ -421,7 +458,7 @@ function schedulePubBets(io, room) {
     bot.pending = true;
     bot.speech = "";
     bot.speechKind = "";
-    const t = setTimeout(() => {
+    const t = aoaSetTimeout(room, () => {
       if (room.phase !== "betting" || !room.pubBots.includes(bot)) return;
       placeOnePubBet(bot);
       broadcastRoom(io, room);
@@ -482,7 +519,7 @@ function addPubBots(io, room, target) {
     if (room.phase === "betting") {
       bot.pending = true;
       const gap = PUB_PACE_MS[room.pubPace] || PUB_PACE_MS.pub;
-      const t = setTimeout(() => {
+      const t = aoaSetTimeout(room, () => {
         if (room.phase !== "betting" || !room.pubBots.includes(bot) || !bot.pending) return;
         placeOnePubBet(bot);
         broadcastRoom(io, room);
@@ -530,11 +567,14 @@ export function attachSocketIO(io) {
     let currentRoom = null;
     let playerId = null;
     let isTvClient = false;
+    let aoaLink = null; // AOA TABLE WALLET link for this socket
 
     const getPlayer = () => (currentRoom && playerId ? currentRoom.players.get(playerId) : null);
 
-    socket.on("room:create", (payload = {}, cb) => {
+    socket.on("room:create", async (payload = {}, cb) => {
       const mode = payload.mode === "tv" ? "tv" : "solo";
+      let aoaChips = null;
+      if (mode !== "tv") { aoaLink = aoaLinkFrom(payload, "roulette"); if (aoaLink) { aoaChips = await aoaOpen(aoaLink); if (aoaChips === null) aoaLink = null; } }
       const room = createRoom(io, mode);
       currentRoom = room;
       socket.join("room:" + room.code);
@@ -549,7 +589,8 @@ export function attachSocketIO(io) {
           name: (() => { const n = String(payload.name || "").trim().slice(0, 18); return !n || /^(you|mate|player|guest)( \d+)?$/i.test(n) ? "Player 1" : n; })(), // OLL-352: friends never see another player labelled "You"
           avatar: payload.avatar || null,
           isBot: false,
-          chips: STARTING_CHIPS,
+          chips: aoaLink && aoaChips !== null ? aoaChips : STARTING_CHIPS,
+          aoa: aoaLink,
           bets: {},
           betStack: [],
           lastBets: {},
@@ -567,10 +608,13 @@ export function attachSocketIO(io) {
       broadcastRoom(io, room);
     });
 
-    socket.on("room:join", (payload = {}, cb) => {
+    socket.on("room:join", async (payload = {}, cb) => {
       const code = String(payload.code || "").trim().toUpperCase();
       const room = rooms.get(code);
+      let aoaChips = null;
+      if (!payload.asTv) { aoaLink = aoaLinkFrom(payload, "roulette"); if (aoaLink) { aoaChips = await aoaOpen(aoaLink); if (aoaChips === null) aoaLink = null; } }
       if (!room) {
+        if (aoaLink) { void aoaClose(aoaLink, aoaChips || 0); aoaLink = null; }
         if (typeof cb === "function") cb({ ok: false, error: "Room not found. Check the 4-letter TV code." });
         return;
       }
@@ -595,7 +639,8 @@ export function attachSocketIO(io) {
           name: nm,
           avatar: payload.avatar || null,
           isBot: false,
-          chips: STARTING_CHIPS,
+          chips: aoaLink && aoaChips !== null ? aoaChips : STARTING_CHIPS,
+          aoa: aoaLink,
           bets: {},
           betStack: [],
           lastBets: {},
@@ -761,6 +806,10 @@ export function attachSocketIO(io) {
     socket.on("player:rebuy", () => {
       const p = getPlayer();
       if (!p || !currentRoom) return;
+      if (p.aoa) { // shared wallet: no free minted chips; bring over chips earned elsewhere, if any
+        void aoaTopup(p.aoa).then((add) => { if (add > 0) { p.chips += add; broadcastRoom(io, currentRoom); } });
+        return;
+      }
       if (p.chips < STARTING_CHIPS) {
         p.chips = STARTING_CHIPS;
         broadcastRoom(io, currentRoom);
@@ -855,8 +904,23 @@ export function attachSocketIO(io) {
       reply({ ok: true, pubCap: room.pubCap, pubPace: room.pubPace, pubBanterOn: room.pubBanterOn });
     });
 
+    // AOA SOLO PAUSE: only a solo table pauses; leaving while paused lets it carry on.
+    socket.on("aoa:pause", () => { if (currentRoom && currentRoom.mode === "solo") aoaSetPaused(currentRoom, true); });
+    socket.on("aoa:resume", () => { if (currentRoom) aoaSetPaused(currentRoom, false); });
+
     socket.on("disconnect", () => {
-      if (!currentRoom) return;
+      if (currentRoom && currentRoom.mode === "solo") aoaSetPaused(currentRoom, false); // AOA SOLO PAUSE
+      if (!currentRoom) { if (aoaLink) void aoaClose(aoaLink, 0); return; }
+      if (playerId && currentRoom.players.has(playerId)) {
+        const p = currentRoom.players.get(playerId);
+        if (p && p.aoa) {
+          // Shared wallet: refresh / disconnect never loses bets riding on an unsettled spin — give them back, cash the rest in.
+          if (currentRoom.phase !== "result") p.chips += totalBetAmount(p.bets);
+          p.bets = {}; p.betStack = [];
+          void aoaClose(p.aoa, p.chips);
+          currentRoom.players.delete(playerId);
+        }
+      }
       if (isTvClient) {
         currentRoom.tvConnected = false;
       }
@@ -870,3 +934,14 @@ export function attachSocketIO(io) {
     });
   });
 }
+
+// AOA TABLE WALLET keep-alive + bring chips earned elsewhere to a busted seat between spins.
+setInterval(() => {
+  for (const room of rooms.values()) {
+    for (const p of room.players.values()) {
+      if (!p.aoa) continue;
+      void aoaBeat(p.aoa);
+      if (p.chips <= 0 && room.phase !== "spinning") void aoaTopup(p.aoa).then((add) => { if (add > 0 && p.chips <= 0) { p.chips += add; } });
+    }
+  }
+}, AOA_TABLE_BEAT_MS).unref();

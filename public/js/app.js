@@ -252,6 +252,8 @@ function renderFuseBoardModal() {
           </div>
         ` : ""}
 
+        <!-- Save to Contacts (27 Dec 2026, JS47): plain native link to the inline vCard -->
+        <a class="aoaContactLink" href="/arcades-on-acid.vcf" data-testid="settings-save-contact" style="display:flex;align-items:center;justify-content:center;min-height:46px;margin:10px 0 4px;border-radius:14px;border:2px solid #ffd54f;background:rgba(255,255,255,.08);color:#fff;font-weight:900;font-size:17px;text-decoration:none;touch-action:manipulation">📇 Save to Contacts</a>
         <div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px">
           <button type="button" class="btn btn-danger" id="btnResetFuse" data-testid="btn-reset-fuse">↺ Reset Fuse Board</button>
           <button type="button" class="btn btn-gold" id="btnDoneFuse">Done</button>
