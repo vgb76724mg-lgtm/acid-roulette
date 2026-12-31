@@ -645,6 +645,13 @@
           var sb = b.querySelector("[data-pw-setbox]");
           sb.style.display = "block";
           sb.querySelector("[data-pw-save]").textContent = lsGet("aoa_pw_set_v1", false) ? "Change password" : "Set a password";
+          if (!b.querySelector("[data-pw-switch]")) {
+            var swWrap = document.createElement("div");
+            swWrap.style.cssText = "margin-top:8px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap;font-size:13px";
+            swWrap.innerHTML = '<button type="button" data-pw-switch data-testid="pw-switch" style="background:none;border:0;color:#9fe8ff;text-decoration:underline;cursor:pointer;font-weight:800;font-size:13px;padding:4px 2px">Not you? Sign in / Switch player</button>' +
+              '<button type="button" data-pw-signout data-testid="pw-signout" style="background:none;border:0;color:rgba(255,255,255,.72);text-decoration:underline;cursor:pointer;font-weight:700;font-size:12px;padding:4px 2px">Sign out</button>';
+            inn.after(swWrap);
+          }
         }
       }
     }
@@ -661,7 +668,41 @@
     msg.textContent = "You're in!";
     setTimeout(function () { location.reload(); }, 500);
   }
+  function signOutLocal() {
+    var keys = [PROFILE_KEY, "aoa_wallet_mock_v1", "aoa_welcome_done_v1", PID_KEY, KEY, CODE, TOK, LEDGER, "aoa_pw_set_v1", "aoa_pw_signed_v1", "npq.name"];
+    for (var i = 0; i < keys.length; i++) { try { localStorage.removeItem(keys[i]); } catch (e) {} }
+    try {
+      var aw = lsGet("aoa_acid_wallet_v1", null);
+      if (aw && typeof aw === "object") {
+        aw.guest = { name: "", balance: 0, saved: false };
+        aw.ownerRecognised = false;
+        aw.updatedAt = Date.now();
+        lsSet("aoa_acid_wallet_v1", aw);
+      }
+    } catch (e) {}
+    try { document.cookie = "aoa_profile_sync=; path=/; max-age=0; SameSite=Lax"; } catch (e) {}
+    try { document.cookie = "aoa_wallet_sync=; path=/; max-age=0; SameSite=Lax"; } catch (e) {}
+    location.reload();
+  }
   document.addEventListener("click", function (e) {
+    var sw = e.target && e.target.closest ? e.target.closest("[data-pw-switch],[data-pw-signout],[data-drawer-switch]") : null;
+    if (sw) {
+      e.preventDefault(); e.stopPropagation();
+      if (sw.hasAttribute("data-pw-signout")) { signOutLocal(); return; }
+      var root = sw.closest(".aoaSignin") || document.querySelector("#acidWalletDrawer .aoaSignin, #aoaGameWalletModal .aoaSignin");
+      if (root) {
+        var main = root.querySelector("[data-pw-main]");
+        var ph = root.querySelector("[data-pw-phone]");
+        if (main) { main.style.display = (sw.hasAttribute("data-pw-switch") && main.style.display !== "none") ? "none" : "block"; }
+        if (ph && main) ph.style.display = main.style.display;
+        var whoIn = root.querySelector("[data-pw-who]");
+        if (whoIn && main && main.style.display !== "none") {
+          try { whoIn.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (x) {}
+          whoIn.focus();
+        }
+      }
+      return;
+    }
     var t = e.target && e.target.closest ? e.target.closest("[data-pw-go],[data-pw-forgot],[data-pw-save],[data-pw-rgo]") : null;
     if (!t) return;
     e.preventDefault(); e.stopPropagation();
@@ -766,6 +807,136 @@
     };
   }
 
+
+  // ---------- Compact live wallet pill on every game + Hub drawer quick Switch link (31 Dec 2026, JS47) ----------
+  function fmtNum(n) { try { return Math.max(0, Math.round(Number(n) || 0)).toLocaleString("en-GB"); } catch (e) { return String(Math.max(0, Math.round(Number(n) || 0))); } }
+  function liveTotalChips() {
+    try { if (window.AcidWallet && window.AcidWallet.isOwner && window.AcidWallet.isOwner()) return window.AcidWallet.getBalance(); } catch (e) {}
+    try { if (window.__aoaSharedWallet && window.__aoaSharedWallet.snapshot) { var c = window.__aoaSharedWallet.snapshot().chips; if (typeof c === "number" && isFinite(c)) return c; } } catch (e) {}
+    var w = lsGet("aoa_wallet_mock_v1", null);
+    if (w && typeof w.chips === "number" && isFinite(w.chips)) return w.chips;
+    return 5000;
+  }
+  function playerAvatarSrc() {
+    try {
+      var aw = lsGet("aoa_acid_wallet_v1", null);
+      if (aw && aw.ownerRecognised && !aw.guestPreview) return HUB_LIVE + "/assets/gav-plasterer-avatar.png";
+    } catch (e) {}
+    var pr = lsGet(PROFILE_KEY, {}) || {};
+    if (pr.useSelfie && pr.selfie) return pr.selfie;
+    if (pr.owner) return HUB_LIVE + "/assets/gav-plasterer-avatar.png";
+    if (pr.sprite) return HUB_LIVE + "/art/" + String(pr.sprite).replace(/[^a-z0-9_-]/gi, "") + ".webp";
+    return "";
+  }
+  function addHubDrawerSwitchLink() {
+    if (!isHub || isTv) return;
+    var dr = document.getElementById("acidWalletDrawer");
+    if (!dr || dr.hidden || dr.querySelector("[data-drawer-switch]")) return;
+    var pinBtn = dr.querySelector(".aw-pin-toggle, button[data-act='pin-open']");
+    var host = pinBtn && pinBtn.parentNode ? pinBtn.parentNode : dr.querySelector(".aw-sheet, .aw-card, .aw-panel");
+    if (!host) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("data-drawer-switch", "1");
+    btn.setAttribute("data-testid", "drawer-switch-player");
+    btn.textContent = "🔄 Sign in / Switch player";
+    btn.style.cssText = "display:inline-block;margin:6px auto 2px;background:none;border:0;color:#9fe8ff;text-decoration:underline;font-weight:800;font-size:13px;cursor:pointer;padding:4px 8px";
+    if (pinBtn && pinBtn.nextSibling) host.insertBefore(btn, pinBtn.nextSibling);
+    else if (pinBtn) host.appendChild(btn);
+    else host.appendChild(btn);
+  }
+  function placeGamePill(btn) {
+    // Keep clear of top-right sound/settings/pause buttons, bottom hands, tickers and the big Bingo ball.
+    var rightPad = 8;
+    try {
+      var vw = window.innerWidth || 390;
+      var els = document.querySelectorAll("button, a, [data-testid='btn-volume-pill'], #hubSoundBar, .top-actions, .hdr-actions");
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (el === btn || el.offsetParent === null) continue;
+        var r = el.getBoundingClientRect();
+        if (r.width < 16 || r.height < 16) continue;
+        if (r.top < 54 && r.right > vw * 0.52) {
+          var occ = Math.ceil(vw - r.left) + 8;
+          if (occ > rightPad && occ < vw - 110) rightPad = occ;
+        }
+      }
+    } catch (e) {}
+    btn.style.right = rightPad + "px";
+  }
+  function openGameWalletModal() {
+    var m = document.getElementById("aoaGameWalletModal");
+    if (!m) {
+      m = document.createElement("div");
+      m.id = "aoaGameWalletModal";
+      m.setAttribute("data-testid", "game-wallet-modal");
+      m.style.cssText = "position:fixed;inset:0;z-index:99995;background:rgba(0,0,0,.68);display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif";
+      m.innerHTML = '<div role="dialog" aria-label="Your Wallet" style="width:min(390px,100%);max-height:90vh;overflow:auto;box-sizing:border-box;padding:16px;border-radius:18px;background:linear-gradient(160deg,#1b1240,#0d1b36);border:2px solid #ffd23f;color:#fff;box-shadow:0 12px 36px rgba(0,0,0,.65);position:relative">' +
+        '<button type="button" data-gwm-close data-testid="game-wallet-close" aria-label="Close" style="position:absolute;top:10px;right:10px;width:34px;height:34px;border-radius:999px;border:2px solid rgba(255,255,255,.35);background:rgba(0,0,0,.35);color:#fff;font-size:16px;font-weight:900;cursor:pointer">✕</button>' +
+        '<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">' +
+          '<div data-gwm-av style="width:52px;height:52px;border-radius:50%;border:2px solid #ffd23f;background:#122446;display:flex;align-items:center;justify-content:center;font-size:24px;overflow:hidden;flex:0 0 auto">💳</div>' +
+          '<div style="min-width:0;flex:1">' +
+            '<div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#9fe8ff;font-weight:800">Player Wallet</div>' +
+            '<div data-gwm-name style="font-size:20px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Walk-in Guest</div>' +
+            '<div data-gwm-code style="font-size:11px;opacity:.72"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="background:linear-gradient(180deg,#143a24,#0a2215);border:2px solid #59d96b;border-radius:14px;padding:10px 12px;text-align:center;margin-bottom:10px">' +
+          '<div data-gwm-chips data-testid="game-wallet-modal-chips" style="font-size:28px;font-weight:900;color:#8bff98;line-height:1.1">5,000</div>' +
+          '<div style="font-size:11px;letter-spacing:.08em;font-weight:800;opacity:.9;margin-top:2px">ACID TOKENS · FUN PLAY ONLY</div>' +
+          '<div style="font-size:11px;opacity:.72;margin-top:2px">One wallet for the Hub and every game</div>' +
+        '</div>' +
+        '<div data-gwm-signin></div>' +
+      '</div>';
+      m.addEventListener("click", function (ev) { if (ev.target === m || (ev.target && ev.target.closest && ev.target.closest("[data-gwm-close]"))) m.style.display = "none"; });
+      document.body.appendChild(m);
+    }
+    var nm = name() || "Walk-in Guest";
+    m.querySelector("[data-gwm-name]").textContent = nm;
+    m.querySelector("[data-gwm-code]").textContent = myCode() ? ("Code: " + myCode()) : "Saved on this phone";
+    m.querySelector("[data-gwm-chips]").textContent = fmtNum(liveTotalChips());
+    var avBox = m.querySelector("[data-gwm-av]");
+    var avSrc = playerAvatarSrc();
+    if (avSrc) { avBox.innerHTML = ""; var im = document.createElement("img"); im.src = avSrc; im.alt = ""; im.style.cssText = "width:100%;height:100%;object-fit:cover"; im.onerror = function () { avBox.textContent = "💳"; }; avBox.appendChild(im); }
+    else avBox.textContent = "💳";
+    var slot = m.querySelector("[data-gwm-signin]");
+    if (!slot.querySelector(".aoaSignin")) {
+      slot.innerHTML = signinHtml("game-wallet");
+      pwPaint();
+    }
+    m.style.display = "flex";
+  }
+  function paintGamePill() {
+    if (isHub || isTv || !document.body) return;
+    var btn = document.getElementById("aoaGameWalletPill");
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "aoaGameWalletPill";
+      btn.setAttribute("data-testid", "game-wallet-pill");
+      btn.setAttribute("aria-label", "Open your wallet");
+      btn.style.cssText = "position:fixed;top:max(6px,env(safe-area-inset-top));right:8px;z-index:9000;display:inline-flex;align-items:center;gap:5px;height:28px;padding:2px 9px;border-radius:999px;border:1.5px solid #ffd23f;background:rgba(16,10,40,.9);color:#ffd23f;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:12px;font-weight:900;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.45);cursor:pointer;backdrop-filter:blur(4px);white-space:nowrap";
+      btn.innerHTML = '<span aria-hidden="true" style="font-size:13px">💳</span><span data-gwp-chips>5,000</span>';
+      btn.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); openGameWalletModal(); });
+      document.body.appendChild(btn);
+    }
+    var wel = document.getElementById("aoaWelcome");
+    var welOpen = !!(wel && wel.offsetParent !== null && getComputedStyle(wel).display !== "none");
+    btn.style.display = welOpen ? "none" : "inline-flex";
+    var chips = liveTotalChips();
+    var txt = fmtNum(chips);
+    var sp = btn.querySelector("[data-gwp-chips]");
+    if (sp && sp.textContent !== txt) sp.textContent = txt;
+    var nm = name();
+    btn.title = (nm ? nm + " · " : "") + txt + " Acid Tokens — tap for wallet & sign-in";
+    placeGamePill(btn);
+    var modal = document.getElementById("aoaGameWalletModal");
+    if (modal && modal.style.display !== "none") {
+      var mc = modal.querySelector("[data-gwm-chips]");
+      if (mc && mc.textContent !== txt) mc.textContent = txt;
+    }
+  }
+
   function boot() {
     if (pendingToken) {
       openRemember(pendingToken).then(function (ok) {
@@ -775,7 +946,8 @@
       return;
     }
     claim(true);
-    setInterval(function () { claim(false); paintAll(); fillBackup(); ownerPanel(); ownerExtras(); syncHubProfile(); pwPaint(); addWelcomePassword(); }, 1500);
+    paintGamePill(); addHubDrawerSwitchLink();
+    setInterval(function () { claim(false); paintAll(); fillBackup(); ownerPanel(); ownerExtras(); syncHubProfile(); pwPaint(); addWelcomePassword(); paintGamePill(); addHubDrawerSwitchLink(); }, 600);
     if (window.MutationObserver) new MutationObserver(function () { gateLink(); addWelcomePassword(); }).observe(document.documentElement, { childList: true, subtree: true });
     window.addEventListener("aoa-welcome-done", function () { setTimeout(function () { claim(true).then(function () { setTimeout(offerRemember, 800); }); }, 50); });
     window.addEventListener("aoa-profile-change", function () { setTimeout(function () { claim(true); }, 50); });
