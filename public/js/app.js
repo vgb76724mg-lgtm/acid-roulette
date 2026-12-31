@@ -29,7 +29,7 @@ let aoaMissFlip = 0;
 const CHIP_VALUES = [10, 25, 100, 500, 1000];
 const EMOJIS = ["🔥", "🥂", "🎯", "😂", "💥", "😱"];
 
-const socket = window.io();
+const socket = window.io(); window.__aoaRouletteSocket = socket;
 
 const ui = {
   route: normalizeRoute(window.location.pathname),
@@ -253,6 +253,7 @@ function renderFuseBoardModal() {
         ` : ""}
 
         <!-- Save to Contacts (27 Dec 2026, JS47): plain native link to the inline vCard -->
+        <button type="button" class="aoaContactLink" id="optsTxtFriend" data-testid="menu-txt-friend" style="display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;border-radius:14px;border:2px solid #7cf06b;background:#0d4d2b;color:#fff;font-weight:900;font-size:17px;margin:8px 0;cursor:pointer">💬 Txt a friend · QR</button>
         <a class="aoaContactLink" href="/arcades-on-acid.vcf" data-testid="settings-save-contact" style="display:flex;align-items:center;justify-content:center;min-height:46px;margin:10px 0 4px;border-radius:14px;border:2px solid #ffd54f;background:rgba(255,255,255,.08);color:#fff;font-weight:900;font-size:17px;text-decoration:none;touch-action:manipulation">📇 Save to Contacts</a>
         <div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px">
           <button type="button" class="btn btn-danger" id="btnResetFuse" data-testid="btn-reset-fuse">↺ Reset Fuse Board</button>

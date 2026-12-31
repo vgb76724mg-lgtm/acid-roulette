@@ -964,3 +964,5 @@ export function aoaTrafficSnapshot() {
     return { code: room.code, players: humans, tvs: room.tvConnected ? 1 : 0, started: room.spinCount || 0, finished: Math.max(0, (room.spinCount || 0) - (room.phase === "spinning" ? 1 : 0)), state: room.phase };
   });
 }
+// Hello TV (JS47): codes of rooms currently open.
+export function roomCodes() { return [...rooms.keys()].map(String); }

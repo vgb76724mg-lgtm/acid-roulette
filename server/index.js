@@ -1,3 +1,5 @@
+import { installVenueIo } from "./aoaVenueSide.js";
+import { qrSvgPath } from "../public/js/qr.js";
 // Acid Roulette — Express + Socket.IO Server (FREE PLAY-MONEY ACID CHIPS ONLY)
 import express from "express";
 import { mountTraffic } from "./aoaTrafficRelay.js"; // anonymous Players & Traffic relay (JS47)
@@ -5,12 +7,14 @@ import { createServer } from "node:http";
 import { Server } from "socket.io";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { attachSocketIO, roomCount, aoaTrafficSnapshot } from "./rooms.js";
+import { attachSocketIO, roomCount, aoaTrafficSnapshot, roomCodes } from "./rooms.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, "../public");
 
 const app = express();
+
+app.get("/api/aoa-room-venue", (req, res) => { const code = String(req.query.room || "").toUpperCase(); const v = (globalThis.__aoaRoomVenue && globalThis.__aoaRoomVenue.get(code)) || ""; res.set("Cache-Control", "no-store").json({ ok: true, venue: v }); });
 app.disable("x-powered-by");
 
 app.get("/healthz", (_req, res) => {
@@ -51,6 +55,22 @@ const AOA_VCARD = [
   ""
 ].join("\r\n");
 mountTraffic(app, "roulette", aoaTrafficSnapshot); // anonymous Players & Traffic (JS47)
+
+// Local join QR for the in-game Txt-a-friend pop-up (item 6, JS47)
+app.get("/qr.svg", (req, res) => {
+  const text = String(req.query.text || "").slice(0, 300);
+  if (!text) return res.status(400).send("missing text");
+  const { size, d } = qrSvgPath(text);
+  res.type("image/svg+xml").set("Cache-Control", "no-store").send('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + size + " " + size + '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#000" d="' + d + '"/></svg>');
+});
+
+
+// Hello TV (item 10 fold-in, JS47): public list of room codes currently open, for the Hub "Live TV game on right now" shortcut.
+app.get("/api/live-tv", (_req, res) => {
+  let rooms = [];
+  try { rooms = roomCodes(); } catch { rooms = []; }
+  res.set("Cache-Control", "no-store").json({ rooms });
+});
 app.get("/arcades-on-acid.vcf", (_req, res) => {
   res.setHeader("Content-Type", "text/vcard; charset=utf-8");
   res.setHeader("Content-Disposition", 'inline; filename="arcades-on-acid.vcf"');
@@ -76,6 +96,7 @@ const io = new Server(httpServer, {
 attachSocketIO(io);
 
 const port = Number(process.env.PORT || 3004);
+installVenueIo(io, app);
 httpServer.listen(port, "0.0.0.0", () => {
   console.log("Acid Roulette (free play-money) listening on :" + port);
 });
