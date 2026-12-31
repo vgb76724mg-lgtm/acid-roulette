@@ -50,13 +50,30 @@
     for (var i = 0; i < GAMES.length; i++) if (GAMES[i].test.test(hay)) return GAMES[i].key;
     return "";
   }
+  // In-game player join link (OLL-569, JS47): the game page tells us its CURRENT room every time the pop-up opens,
+  // so the QR, the text and the shared link always point at the same live room (never a stale earlier room).
+  // Not in a room -> the Arcades on Acid Hub.
+  function liveJoin() {
+    try {
+      if (typeof window.__aoaJoinLink !== "function") return null;
+      var r = window.__aoaJoinLink() || {};
+      var url = r.url ? safeLink(r.url) : "";
+      return { url: url || HUB, inRoom: !!(url && r.inRoom) };
+    } catch (e) { return null; }
+  }
   function inviteUrl() {
+    var lj = liveJoin();
+    if (lj) return lj.url;
     if (activeInvite && activeInvite.url) return activeInvite.url;
     var g = gameKey();
     if (!g && document.querySelector(".hub-shell")) return location.origin + "/";
     return HUB + (g ? "?game=" + g : "");
   }
-  function inviteText() { return activeInvite && activeInvite.text ? activeInvite.text : "Come play Arcades on Acid with me! Free pub games:"; }
+  function inviteText() {
+    var lj = liveJoin();
+    if (lj) return lj.inRoom ? "Come join my game on Arcades on Acid!" : "Come play Arcades on Acid with me! Free pub games:";
+    return activeInvite && activeInvite.text ? activeInvite.text : "Come play Arcades on Acid with me! Free pub games:";
+  }
   // Table/room-specific link taken from the button the player tapped (see captureInvite). Only the room / invite / game
   // query bits are kept, so owner PINs or private data in a page address can never end up in a shared link. JS47.
   var LINK_KEY = "aoa_friend_invite_link_v1";
@@ -205,7 +222,7 @@
 
   // ---- pop-up ----
   var CSS =
-    "#aoaFriendPop{position:fixed;inset:0;z-index:12000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(4,2,14,.62);box-sizing:border-box}" +
+    "#aoaFriendPop{position:fixed;inset:0;z-index:2147483600;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(4,2,14,.62);box-sizing:border-box}" +
     "#aoaFriendPop .afpCard{position:relative;width:min(380px,100%);max-height:calc(100dvh - 32px);overflow:auto;box-sizing:border-box;padding:22px 18px 16px;border-radius:22px;background:linear-gradient(165deg,#1d1246,#0c1a36);border:2.5px solid #ffd54f;box-shadow:0 12px 40px rgba(0,0,0,.7),0 0 26px rgba(255,213,79,.28);color:#fff;font:700 17px/1.35 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;text-align:center}" +
     "#aoaFriendPop h2{margin:0 30px 8px;font-size:28px;line-height:1.15;color:#ffd54f;text-shadow:0 2px 0 #000}" +
     "#aoaFriendPop p{margin:6px 0;font-size:18px}" +
@@ -224,11 +241,17 @@
     "#aoaFriendPop .afpOwner{margin-top:8px;padding:10px;border-radius:14px;border:1.5px dashed #ffd54f88;text-align:left}" +
     "#aoaFriendPop .afpOwner label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0;font-size:15px}" +
     "#aoaFriendPop .afpOwner input{width:7em;font-size:17px;padding:6px;border-radius:8px}" +
-    "#aoaFriendPop .afpOwner button{min-height:42px;font-size:16px}";
+    "#aoaFriendPop .afpOwner button{min-height:42px;font-size:16px}" +
+    "#aoaFriendPop .afpClose{width:48px;min-height:48px;border-radius:50%;background:rgba(255,255,255,.14);border:2px solid #fff;font-size:28px;font-weight:900;line-height:1;z-index:2}" +
+    "#aoaFriendPop .afpQrBox{margin:8px auto 2px;display:flex;flex-direction:column;align-items:center;gap:4px}" +
+    "#aoaFriendPop .afpQr{display:block;width:min(250px,62vw,34dvh);height:min(250px,62vw,34dvh);background:#fff;padding:8px;border-radius:14px;box-sizing:content-box;border:3px solid #ffd54f}" +
+    "#aoaFriendPop .afpQrCap{font-size:17px;font-weight:900;color:#fff;margin:2px 0 0}" +
+    "#aoaFriendPop .afpOr{font-size:14px;opacity:.8;font-weight:700;margin-top:8px}" +
+    "@media (max-height:560px){#aoaFriendPop .afpQr{width:min(190px,40vw,40dvh);height:min(190px,40vw,40dvh)}#aoaFriendPop .afpDot{width:40px;height:40px;font-size:20px}}";
 
   var msgText = "";
   function close() { var p = document.getElementById("aoaFriendPop"); if (p) p.remove(); msgText = ""; }
-  function open() { render(); }
+  function open() { closeSettingsBehind(); render(); }
 
   function confirmSent() {
     var c = cfg(), s = state();
@@ -252,6 +275,31 @@
     render(note);
   }
 
+  function esc(t) { return String(t).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;"); }
+  function qrHtml() {
+    var lj = liveJoin();
+    if (!lj) return "";
+    var cap = lj.inRoom ? "Scan to join my game" : "Scan to open Arcades on Acid";
+    return '<div class="afpQrBox" data-testid="friend-pop-qr-box"><img class="afpQr" data-testid="friend-pop-qr" alt="' + esc(cap) + '" data-url="' + esc(lj.url) + '" src="/qr.svg?text=' + encodeURIComponent(lj.url) + '"><div class="afpQrCap">' + cap + '</div></div><div class="afpOr">or send a text:</div>';
+  }
+  // Opening from the ⚙️ Settings: close Settings first so the pop-up is never hidden behind it.
+  function closeSettingsBehind() {
+    try {
+      var st = document.getElementById("settings");
+      if (st && !st.classList.contains("hidden") && !st.hidden) { var c = document.getElementById("setClose"); if (c) c.click(); else st.classList.add("hidden"); }
+      var om = document.getElementById("optsMenu");
+      if (om && !om.hidden) om.hidden = true;
+      // Other games' Settings panels (item 6): close them so the pop-up is never hidden behind.
+      var drawer = document.querySelector('[data-testid="settings-drawer"]');
+      if (drawer && drawer.parentElement) { var x = drawer.querySelector(".drawer-head button"); if (x) x.click(); else drawer.parentElement.click(); }
+      var rules = document.querySelector('[data-testid="rules-drawer"]');
+      if (rules) { var rt = document.querySelector('[data-testid="btn-rules-toggle"]'); if (rt) rt.click(); }
+      var fuse = document.getElementById("fuseModal");
+      if (fuse) { var fx = fuse.querySelector(".modal-head button, button"); if (fx) fx.click(); }
+      [].forEach.call(document.querySelectorAll("[data-close]"), function (b) { var sh = b.closest(".sheet"); if (sh && !sh.classList.contains("hidden")) b.click(); });
+    } catch (e) {}
+  }
+
   function render(note) {
     if (note != null) msgText = note;
     var old = document.getElementById("aoaFriendPop");
@@ -266,7 +314,7 @@
     var dots = "";
     for (var i = 0; i < c.need; i++) dots += '<span class="afpDot' + (i < s.count ? " on" : "") + '" aria-hidden="true">' + (i < s.count ? "✓" : "✉") + "</span>";
     var html = '<div class="afpCard"><button type="button" class="afpClose" aria-label="Close" data-testid="friend-pop-close">✕</button>' +
-      "<h2>Txt " + c.need + " friends</h2>" +
+      "<h2>Txt " + c.need + " friends</h2>" + qrHtml() +
       "<p>Txt " + c.need + " friends to get <b>" + fmt(c.reward) + "</b> free tokens 🙌</p>" +
       '<div class="afpProg" data-testid="friend-pop-dots">' + dots + "</div>" +
       '<div class="afpCount" data-testid="friend-pop-progress">' + Math.min(s.count, c.need) + "/" + c.need + "</div>";

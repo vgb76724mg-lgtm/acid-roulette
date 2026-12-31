@@ -1,3 +1,4 @@
+import { qrSvgPath } from "../public/js/qr.js";
 // Acid Roulette — Express + Socket.IO Server (FREE PLAY-MONEY ACID CHIPS ONLY)
 import express from "express";
 import { createServer } from "node:http";
@@ -49,6 +50,15 @@ const AOA_VCARD = [
   "END:VCARD",
   ""
 ].join("\r\n");
+
+// Local join QR for the in-game Txt-a-friend pop-up (item 6, JS47)
+app.get("/qr.svg", (req, res) => {
+  const text = String(req.query.text || "").slice(0, 300);
+  if (!text) return res.status(400).send("missing text");
+  const { size, d } = qrSvgPath(text);
+  res.type("image/svg+xml").set("Cache-Control", "no-store").send('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + size + " " + size + '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#000" d="' + d + '"/></svg>');
+});
+
 app.get("/arcades-on-acid.vcf", (_req, res) => {
   res.setHeader("Content-Type", "text/vcard; charset=utf-8");
   res.setHeader("Content-Disposition", 'inline; filename="arcades-on-acid.vcf"');
