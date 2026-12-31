@@ -343,7 +343,7 @@
   function readWalletSafe() { var w = lsGet("aoa_wallet_mock_v1", null); return w && typeof w === "object" ? w : null; }
   function openRemember(token) {
     var led = lsGet(LEDGER, null);
-    var body = { token: token, fromPid: pid() || undefined, fromKey: myKey() || undefined };
+    var body = { token: token, fromPid: pid() || undefined, fromKey: myKey() || undefined, name: name() || undefined, code: myCode() || undefined };
     if (led && led.pid === pid()) body.ledger = { p: led.pid, e: led.e, li: led.li, fr: led.fr, fx: led.fx || 0 };
     return nativeFetch.call(window, HUB + "/api/aoa-remember/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().catch(function () { return null; }); })
@@ -370,12 +370,7 @@
           if (oldLed.ls) nl.ls = oldLed.ls;
           lsSet(LEDGER, nl);
         }
-        var nm = j.name || "";
-        if (nm) {
-          var pr = Object.assign({}, lsGet(PROFILE_KEY, {}) || {}, { v: 1, playerName: String(nm).slice(0, 16), setupSeen: true, updatedAt: Date.now() });
-          lsSet(PROFILE_KEY, pr);
-          try { localStorage.setItem("aoa_welcome_done_v1", "1"); } catch (e) {}
-        }
+        syncLocalProfileName(j.name || "");
         return true;
       }).catch(function () { return false; });
   }
@@ -508,6 +503,26 @@
       '<button type="button" class="aoaCodeLink" data-restore data-testid="other-restore" style="margin-top:2px">Enter your code and secret key</button>' +
       '</details></div>';
   }
+  function syncLocalProfileName(raw) {
+    var nm = String(raw || "").trim().slice(0, 16);
+    if (!nm) return;
+    var pr = Object.assign({}, lsGet(PROFILE_KEY, {}) || {}, { v: 1, playerName: nm, setupSeen: true, updatedAt: Date.now() });
+    lsSet(PROFILE_KEY, pr);
+    var wm = lsGet("aoa_wallet_mock_v1", null);
+    if (wm && typeof wm === "object") { wm.playerName = nm; lsSet("aoa_wallet_mock_v1", wm); }
+    else lsSet("aoa_wallet_mock_v1", { playerName: nm, chips: 5000 });
+    var aw = lsGet("aoa_acid_wallet_v1", null);
+    if (!aw || typeof aw !== "object") aw = { v: 1, ownerRecognised: false, guestPreview: false, ownerBalance: 200000, ownerMedals: [{ id: "founder", icon: "🥇", label: "FOUNDER" }], guest: { name: nm, balance: 0, saved: true }, updatedAt: Date.now() };
+    else { aw.guest = aw.guest || { name: "", balance: 0, saved: false }; aw.guest.name = nm; aw.guest.saved = true; aw.updatedAt = Date.now(); }
+    lsSet("aoa_acid_wallet_v1", aw);
+    try { localStorage.setItem("aoa_welcome_done_v1", "1"); } catch (e) {}
+    try { localStorage.setItem("npq.name", nm); } catch (e) {}
+    try {
+      var ck = encodeURIComponent(JSON.stringify({ v: 1, playerName: nm, setupSeen: true, sprite: pr.sprite || "perp_boy", owner: !!pr.owner, updatedAt: pr.updatedAt }));
+      if (ck.length <= 3800) document.cookie = "aoa_profile_sync=" + ck + "; path=/; max-age=31536000; SameSite=Lax";
+    } catch (e) {}
+    try { window.dispatchEvent(new Event("aoa-profile-change")); } catch (e) {}
+  }
   function applySignedIn(j) {
     var same = pid() === j.pid;
     var oldLed = lsGet(LEDGER, null) || {};
@@ -526,10 +541,7 @@
       if (oldLed.ls) nl.ls = oldLed.ls;
       lsSet(LEDGER, nl);
     }
-    if (j.name) {
-      lsSet(PROFILE_KEY, Object.assign({}, lsGet(PROFILE_KEY, {}) || {}, { v: 1, playerName: String(j.name).slice(0, 16), setupSeen: true, updatedAt: Date.now() }));
-      try { localStorage.setItem("aoa_welcome_done_v1", "1"); } catch (e) {}
-    }
+    if (j.name) syncLocalProfileName(j.name);
   }
   document.addEventListener("click", function (e) {
     var go = e.target && e.target.closest ? e.target.closest("[data-signin-go]") : null;
