@@ -1,6 +1,7 @@
 // Player profile characters: only our own /avatars/<key>.png files are accepted as character picks.
 const PROFILE_CHAR_AVATARS = new Set(["oldbo", "kim", "macron", "prichard", "karen", "tinfoil", "alice", "tiggy_kid"].map((k) => "/avatars/" + k + ".png"));
 import { aoaLinkFrom, aoaOpen, aoaSync, aoaClose, aoaBeat, aoaTopup, AOA_TABLE_BEAT_MS } from "./aoaTableWallet.js";
+import { aoaHouseReport } from "./aoaHouseBank.js"; // House Bank reporter (JS47)
 export function isProfileCharAvatar(a) { return typeof a === "string" && PROFILE_CHAR_AVATARS.has(a); }
 
 // Acid Roulette — Room & Socket.IO State Manager (FREE PLAY-MONEY ACID CHIPS ONLY)
@@ -315,6 +316,7 @@ function triggerSpin(io, room) {
 function settleSpin(io, room) {
   if (!room.currentSpin) return;
   const { winningNumber, surgeMultipliers, acidSurge } = room.currentSpin;
+  let hbStaked = 0, hbPaid = 0, hbAny = false;
   room.phase = "result";
   room.history.unshift(winningNumber);
   if (room.history.length > 100) room.history.length = 100;
@@ -326,7 +328,12 @@ function settleSpin(io, room) {
     p.lastWin = res.totalReturn;
     p.lastProfit = res.netProfit;
     p.lastSurgeHit = res.surgeHit;
+    hbStaked += totalBetAmount(p.bets);
+    hbPaid += Math.round(Number(res.totalReturn) || 0);
+    if (totalBetAmount(p.bets) > 0) hbAny = true;
   }
+  // HOUSE BANK (JS47): humans' stakes vs what the house paid back this spin.
+  try { if (hbAny) aoaHouseReport("roulette", room.code, hbStaked, hbPaid); } catch {}
 
   // Settle bots + reactions
   if (room.settings.botsEnabled) {
