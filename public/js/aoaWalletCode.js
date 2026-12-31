@@ -50,6 +50,32 @@
     } catch (e) {}
   })();
 
+  // ---------- display-only avatar and owner wallet handoff between the Hub and games (JS47) ----------
+  var FACE_KEY = "aoa_wallet_face_carry_v1";
+  (function readFaceCarry() {
+    try {
+      var m = (location.hash || "").match(/[#&]aoaf=([^&]+)/);
+      if (!m) return;
+      var c = null;
+      try { c = JSON.parse(b64d(m[1])); } catch (e) {}
+      history.replaceState(history.state, "", location.pathname + location.search + location.hash.replace(/[#&]aoaf=[^&]*/, "").replace(/^&/, "#"));
+      if (!c || typeof c !== "object" || isHub) return;
+      lsSet(FACE_KEY, c);
+      if (c.owner === true && typeof c.balance === "number") {
+        var aw = lsGet("aoa_acid_wallet_v1", null);
+        if (!aw || typeof aw !== "object") aw = { v: 1 };
+        aw.ownerRecognised = true; aw.guestPreview = false; aw.ownerBalance = Math.max(0, c.balance);
+        lsSet("aoa_acid_wallet_v1", aw);
+      } else if (c.hub || c.clearOwner) {
+        var prev = lsGet("aoa_acid_wallet_v1", null);
+        if (prev && typeof prev === "object" && prev.ownerRecognised) {
+          prev.ownerRecognised = false; prev.guestPreview = false;
+          lsSet("aoa_acid_wallet_v1", prev);
+        }
+      }
+    } catch (e) {}
+  })();
+
   // ---------- add the key to relay calls and to carried links ----------
   var nativeFetch = window.fetch;
   if (nativeFetch) {
@@ -525,6 +551,19 @@
   }
   function applySignedIn(j) {
     var same = pid() === j.pid;
+    if (!same && pid()) {
+      try { localStorage.removeItem(OWNER_SYNC); } catch (e) {}
+      if (!isHub) {
+        var priorOwner = lsGet("aoa_acid_wallet_v1", null);
+        if (priorOwner && priorOwner.ownerRecognised) { priorOwner.ownerRecognised = false; priorOwner.guestPreview = false; lsSet("aoa_acid_wallet_v1", priorOwner); }
+      }
+      var switchedFace = lsGet(FACE_KEY, null);
+      if (switchedFace && switchedFace.owner) {
+        var switchedWallet = lsGet("aoa_acid_wallet_v1", null);
+        if (switchedWallet && !isHub) { switchedWallet.ownerRecognised = false; lsSet("aoa_acid_wallet_v1", switchedWallet); }
+      }
+      try { localStorage.removeItem(FACE_KEY); } catch (e) {}
+    }
     var oldLed = lsGet(LEDGER, null) || {};
     lsSet(PID_KEY, j.pid); lsSet(KEY, j.key); if (j.code) lsSet(CODE, j.code); if (j.token) lsSet(TOK, j.token);
     if (!same) {
@@ -640,7 +679,7 @@
         var ph = b.querySelector("[data-pw-phone]"); if (ph) ph.style.display = "none";
         var inn = b.querySelector("[data-pw-in]");
         inn.style.display = "block";
-        inn.textContent = "You're in as " + (name() || "you");
+        inn.textContent = walletOwner() && name() && name() !== "Gav" ? "Player account: " + name() : "You're in as " + (name() || "you");
         if (!gate) {
           var sb = b.querySelector("[data-pw-setbox]");
           sb.style.display = "block";
@@ -670,6 +709,7 @@
   }
   function signOutLocal() {
     var keys = [PROFILE_KEY, "aoa_wallet_mock_v1", "aoa_welcome_done_v1", PID_KEY, KEY, CODE, TOK, LEDGER, "aoa_pw_set_v1", "aoa_pw_signed_v1", "npq.name"];
+    keys.push(FACE_KEY, OWNER_SYNC, "pf_profile_v1", "ap_profile_v1");
     for (var i = 0; i < keys.length; i++) { try { localStorage.removeItem(keys[i]); } catch (e) {} }
     try {
       var aw = lsGet("aoa_acid_wallet_v1", null);
@@ -810,24 +850,273 @@
 
   // ---------- Compact live wallet pill on every game + Hub drawer quick Switch link (31 Dec 2026, JS47) ----------
   function fmtNum(n) { try { return Math.max(0, Math.round(Number(n) || 0)).toLocaleString("en-GB"); } catch (e) { return String(Math.max(0, Math.round(Number(n) || 0))); } }
-  function liveTotalChips() {
-    try { if (window.AcidWallet && window.AcidWallet.isOwner && window.AcidWallet.isOwner()) return window.AcidWallet.getBalance(); } catch (e) {}
+  function walletOwner() {
+    var aw = lsGet("aoa_acid_wallet_v1", null);
+    return !!(aw && typeof aw === "object" && aw.ownerRecognised && !aw.guestPreview);
+  }
+  function walletDisplayName() {
+    return walletOwner() ? "Gav 👑" : (name() || "Walk-in Guest");
+  }
+  function sharedChips() {
     try { if (window.__aoaSharedWallet && window.__aoaSharedWallet.snapshot) { var c = window.__aoaSharedWallet.snapshot().chips; if (typeof c === "number" && isFinite(c)) return c; } } catch (e) {}
     var w = lsGet("aoa_wallet_mock_v1", null);
     if (w && typeof w.chips === "number" && isFinite(w.chips)) return w.chips;
     return 5000;
   }
-  function playerAvatarSrc() {
-    try {
-      var aw = lsGet("aoa_acid_wallet_v1", null);
-      if (aw && aw.ownerRecognised && !aw.guestPreview) return HUB_LIVE + "/assets/gav-plasterer-avatar.png";
-    } catch (e) {}
-    var pr = lsGet(PROFILE_KEY, {}) || {};
-    if (pr.useSelfie && pr.selfie) return pr.selfie;
-    if (pr.owner) return HUB_LIVE + "/assets/gav-plasterer-avatar.png";
-    if (pr.sprite) return HUB_LIVE + "/art/" + String(pr.sprite).replace(/[^a-z0-9_-]/gi, "") + ".webp";
-    return "";
+  function liveTotalChips() {
+    if (walletOwner()) {
+      var aw = lsGet("aoa_acid_wallet_v1", {}) || {};
+      return typeof aw.ownerBalance === "number" && isFinite(aw.ownerBalance) ? Math.max(0, aw.ownerBalance) : 200000;
+    }
+    return sharedChips();
   }
+  var OWNER_SYNC = "aoa_owner_display_sync_v1";
+  var ownerSyncBusy = false, ownerSyncLast = 0;
+  function ownerLocalState() {
+    var aw = lsGet("aoa_acid_wallet_v1", {}) || {};
+    var own = walletOwner();
+    return { owner: own, balance: typeof aw.ownerBalance === "number" && isFinite(aw.ownerBalance) ? Math.max(0, Math.round(aw.ownerBalance)) : 200000 };
+  }
+  function sameOwnerState(a, b) {
+    return !!a && !!b && a.owner === b.owner && (!a.owner || a.balance === b.balance);
+  }
+  function applyOwnerDisplay(v) {
+    if (!v || typeof v.owner !== "boolean") return;
+    var aw = lsGet("aoa_acid_wallet_v1", null);
+    if (!aw || typeof aw !== "object") {
+      if (!v.owner) return;
+      aw = { v: 1, guest: { name: name(), balance: sharedChips(), saved: !!name() } };
+    }
+    var before = ownerLocalState();
+    if (sameOwnerState(before, v)) return;
+    aw.ownerRecognised = v.owner;
+    aw.guestPreview = false;
+    if (v.owner && typeof v.balance === "number" && isFinite(v.balance)) aw.ownerBalance = Math.max(0, Math.round(v.balance));
+    lsSet("aoa_acid_wallet_v1", aw);
+    try { window.dispatchEvent(new Event("aoa-owner-display-change")); } catch (e) {}
+  }
+  function syncOwnerDisplay(force) {
+    if (isTv || !nativeFetch) return;
+    var id = pid();
+    if (!id) return;
+    var now = Date.now(), prev = lsGet(OWNER_SYNC, null);
+    var local = ownerLocalState();
+    var hubChanged = isHub && (!prev || prev.pid !== id ? local.owner : !sameOwnerState(prev, local));
+    if (prev && prev.republish && isHub && prev.pid === id) hubChanged = local.owner;
+    if (!force && !hubChanged && now - ownerSyncLast < 1200) return;
+    if (ownerSyncBusy) return;
+    ownerSyncLast = now;
+    var body = { pid: id, key: myKey() || undefined };
+    var write = hubChanged;
+    if (write) {
+      body.write = true; body.owner = local.owner; body.balance = local.balance;
+      if (local.owner) body.pin = "4444";
+    }
+    ownerSyncBusy = true;
+    nativeFetch.call(window, HUB + "/api/aoa-wallet-owner-display", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), keepalive: true
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      ownerSyncBusy = false;
+      if (!j || !j.ok || pid() !== id) return;
+      var current = ownerLocalState();
+      if (isHub && !sameOwnerState(current, local)) { ownerSyncLast = 0; return; }
+      if (j.display) {
+        // Keep a Hub owner's guest-preview switch intact when publishing its locked/guest state.
+        if (isHub && !j.display.owner && !current.owner) {
+          // Already showing the guest wallet.
+        } else applyOwnerDisplay(j.display);
+        lsSet(OWNER_SYNC, { pid: id, owner: j.display.owner, balance: j.display.balance });
+      } else if (isHub && current.owner) {
+        lsSet(OWNER_SYNC, { pid: id, owner: current.owner, balance: current.balance, republish: true });
+        ownerSyncLast = 0;
+      }
+      paintGamePill();
+    }).catch(function () { ownerSyncBusy = false; });
+  }
+  window.addEventListener("acid-wallet-change", function () { syncOwnerDisplay(true); });
+  window.addEventListener("pageshow", function () { syncOwnerDisplay(true); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) syncOwnerDisplay(true); });
+
+  function faceCookie(k) {
+    try { var m = document.cookie.match(new RegExp("(?:^|; )" + k + "=([^;]*)")); return m ? JSON.parse(decodeURIComponent(m[1])) : null; } catch (e) { return null; }
+  }
+  var FACE_ART = {
+    perp_boy: "/art/perp_boy.webp", tinfoil: "/art/tinfoil.webp", tinfoil_terry: "/art/tinfoil.webp",
+    alice: "/art/alice.png", tiggy_kid: "/art/tiggy_kid.webp", old_bo: "/art/oldbo.webp", oldbo: "/art/oldbo.webp",
+    kim: "/art/kim.webp", macron: "/art/macron.webp", prichard: "/art/prichard.webp", karen: "/art/karen.webp",
+    itch: "/art/itch.webp", gav: "/assets/gav-plasterer-avatar.png"
+  };
+  function faceChoices() {
+    var out = [];
+    function img(src) {
+      if (!src || typeof src !== "string") return;
+      if (/^data:image\/(png|jpeg|jpg|webp|gif);/i.test(src)) out.push({ src: src });
+      else if (/^https?:\/\//i.test(src)) out.push({ src: src });
+      else if (src.charAt(0) === "/" && src.charAt(1) !== "/") { out.push({ src: src }); out.push({ src: HUB + src }); }
+    }
+    function add(v) {
+      if (!v) return;
+      if (typeof v === "object") { if (v.selfie || v.src || v.data || v.avatar) add(v.selfie || v.src || v.data || v.avatar); return; }
+      if (typeof v !== "string") return;
+      var k = v.replace(/^char:/, "");
+      if (Object.prototype.hasOwnProperty.call(FACE_ART, k)) { img(HUB + FACE_ART[k]); return; }
+      if (/^(data:image\/|https?:\/\/|\/(?!\/))/i.test(v)) { img(v); return; }
+      var em = v.replace(/^emoji:/, "");
+      if (v.indexOf("emoji:") === 0 || (em.length <= 8 && /[\u2600-\u27BF]|[\uD800-\uDBFF]/.test(em))) { out.push({ emoji: em }); return; }
+      if (/^[a-z0-9_-]{1,30}$/i.test(k)) out.push({ src: HUB + "/avatars/house/" + k + ".svg" });
+    }
+    if (walletOwner()) {
+      if (isHub) img("/assets/gav-plasterer-avatar.png");
+      else { img("/assets/gav-plasterer-avatar.png"); }
+      img(HUB_LIVE + "/assets/gav-plasterer-avatar.png");
+      return out;
+    }
+    var pr = lsGet(PROFILE_KEY, {}) || {};
+    var ck = faceCookie("aoa_profile_sync") || {};
+    var w = lsGet("aoa_wallet_mock_v1", {}) || {};
+    var cf = lsGet(FACE_KEY, null);
+    var nm = name();
+    if (cf && cf.name && nm && cf.name.toLowerCase() !== nm.toLowerCase()) cf = null;
+    var sc = faceCookie("aoa_profile_selfie");
+    var selfie = pr.useSelfie !== false && pr.selfie ? pr.selfie : "";
+    if (!selfie && pr.useSelfie !== false && ck.useSelfie && sc && sc.selfie) selfie = sc.selfie;
+
+    var game = null;
+    try {
+      var keys = ["pf_profile_v1", "ap_profile_v1"];
+      for (var i = 0; i < keys.length; i++) {
+        var g = lsGet(keys[i], null);
+        if (g && (g.kind === "photo" || g.kind === "char" || g.kind === "emoji")) { game = g; break; }
+      }
+    } catch (e) {}
+
+    add(selfie);
+    if (cf && cf.selfie) add(cf.selfie);
+    if (game) add(game.kind === "photo" ? game.data : game.kind === "char" ? game.key : "emoji:" + game.emoji);
+    if (pr.avatar) add(pr.avatar);
+    var q = lsGet("npq.profile.v1", null);
+    if (q && typeof q === "object" && q.avatar) add(q.avatar);
+    if (cf && cf.sprite) add(cf.sprite);
+    add(pr.sprite || ck.sprite || w.sprite || "");
+    return out;
+  }
+  function faceInitials(nm) {
+    if (!name() && !walletOwner()) return "🙂";
+    var parts = String(nm || "").trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return "🙂";
+    var first = Array.from(parts[0])[0] || "";
+    var last = parts.length > 1 ? (Array.from(parts[parts.length - 1])[0] || "") : "";
+    return (first + last).toUpperCase();
+  }
+  function paintWalletFace(m) {
+    var box = m.querySelector("[data-gwm-av]");
+    if (!box) return;
+    var choices = faceChoices(), nm = walletDisplayName();
+    var sig = JSON.stringify([choices, nm]);
+    if (box.__faceSig === sig) return;
+    box.__faceSig = sig;
+    box.textContent = "";
+    box.style.background = "radial-gradient(circle at 35% 30%, #6323a8 0%, #3b157c 55%, #102f62 100%)";
+    box.style.borderColor = "#45f3e0";
+    box.style.boxShadow = "0 0 10px rgba(69,243,224,.55)";
+    box.style.color = "#fff";
+    box.style.fontWeight = "900";
+    box.style.fontSize = "19px";
+    box.style.boxSizing = "border-box";
+    box.setAttribute("aria-label", nm + " avatar");
+    var fallback = document.createElement("span");
+    fallback.textContent = faceInitials(nm);
+    fallback.style.textShadow = "0 0 7px #ff5ce1";
+    box.appendChild(fallback);
+    var idx = 0;
+    function next() {
+      if (box.__faceSig !== sig || idx >= choices.length) return;
+      var c = choices[idx++];
+      if (c.emoji) { box.textContent = c.emoji; box.style.fontSize = "29px"; return; }
+      var im = new Image();
+      im.alt = nm + " avatar";
+      im.style.cssText = "display:block;width:100%;height:100%;object-fit:contain;background:#fff";
+      im.onload = function () {
+        if (box.__faceSig !== sig) return;
+        box.textContent = ""; box.appendChild(im);
+        box.style.borderColor = "#ffd23f"; box.style.boxShadow = "none";
+      };
+      im.onerror = next;
+      im.src = c.src;
+    }
+    next();
+  }
+
+  // Send only display details through private launch links. This does not unlock owner controls.
+  var faceThumb = { src: "", value: "", loading: false };
+  function localSelfie() {
+    var pr = lsGet(PROFILE_KEY, {}) || {};
+    var cf = lsGet(FACE_KEY, null);
+    var v = pr.useSelfie !== false && typeof pr.selfie === "string" ? pr.selfie : "";
+    if (!v && cf && cf.name === name() && cf.selfie) v = cf.selfie;
+    if (!v) {
+      var ck = faceCookie("aoa_profile_sync") || {}, sc = faceCookie("aoa_profile_selfie");
+      if (pr.useSelfie !== false && ck.useSelfie && sc && typeof sc.selfie === "string") v = sc.selfie;
+    }
+    return /^data:image\//i.test(v) ? v : "";
+  }
+  function prepareFaceThumb() {
+    try {
+      var v = localSelfie();
+      if (!v) return;
+      if (v.length <= 3000) { faceThumb = { src: v, value: v, loading: false }; return; }
+      if (faceThumb.src === v) return;
+      faceThumb = { src: v, value: "", loading: true };
+      var state = faceThumb, im = new Image();
+      im.onload = function () {
+        try {
+          var c = document.createElement("canvas"); c.width = 64; c.height = 64;
+          var x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 64, 64); x.drawImage(im, 0, 0, 64, 64);
+          state.value = c.toDataURL("image/webp", .8); state.loading = false;
+        } catch (e) { state.value = v.length <= 48000 ? v : ""; state.loading = false; }
+      };
+      im.onerror = function () { state.loading = false; };
+      im.src = v;
+    } catch (e) {}
+  }
+  function carryFaceToLink(e) {
+    try {
+      var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (!a) return;
+      var u = new URL(a.href, location.href);
+      if (!/^https?:$/.test(u.protocol) || u.origin === location.origin || /\.vcf$/i.test(u.pathname)) return;
+      if (!/(^|\.)onrender\.com$|^localhost$|^127\.0\.0\.1$/.test(u.hostname)) return;
+      if (/\/(friend|tv)(\/|$)/.test(u.pathname)) return;
+      var privateLink = /[#&]aoaw=/.test(u.hash) || a.classList.contains("launch-btn") || !!(a.dataset && a.dataset.launch);
+      if (!privateLink) return;
+      var pr = lsGet(PROFILE_KEY, {}) || {}, cf = lsGet(FACE_KEY, null), w = lsGet("aoa_wallet_mock_v1", {}) || {};
+      var nm = name(), own = walletOwner();
+      if (cf && cf.name && cf.name !== nm) cf = null;
+      var c = { hub: isHub, name: nm, owner: own, sprite: (cf && cf.sprite) || pr.sprite || w.sprite || "" };
+      if (own) c.balance = liveTotalChips();
+      else if (lsGet(FACE_KEY, null)) c.clearOwner = true;
+      var sf = localSelfie();
+      if (sf) c.selfie = sf.length <= 3000 ? sf : (faceThumb.src === sf && faceThumb.value ? faceThumb.value : (sf.length <= 48000 ? sf : ""));
+      var g = lsGet("pf_profile_v1", null) || lsGet("ap_profile_v1", null);
+      if (!c.selfie && g && typeof g === "object") {
+        if (g.kind === "photo" && typeof g.data === "string" && g.data.length <= 48000) c.selfie = g.data;
+        else if (g.kind === "char") c.sprite = g.key;
+        else if (g.kind === "emoji") c.sprite = "emoji:" + g.emoji;
+      }
+      var hash = u.hash.replace(/[#&]aoaf=[^&]*/, "");
+      if (hash && hash.charAt(0) !== "#") hash = "#" + hash;
+      var enc = btoa(unescape(encodeURIComponent(JSON.stringify(c)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      u.hash = (hash && hash !== "#" ? hash + "&" : "#") + "aoaf=" + enc;
+      a.href = u.href;
+    } catch (err) {}
+  }
+  window.addEventListener("click", function (e) {
+    carryFaceToLink(e);
+    if (isHub && e.target && e.target.closest && e.target.closest("a.launch-btn")) syncOwnerDisplay(true);
+  }, false);
+  window.addEventListener("auxclick", carryFaceToLink, false);
+
   function addHubDrawerSwitchLink() {
     if (!isHub || isTv) return;
     var dr = document.getElementById("acidWalletDrawer");
@@ -891,14 +1180,11 @@
       m.addEventListener("click", function (ev) { if (ev.target === m || (ev.target && ev.target.closest && ev.target.closest("[data-gwm-close]"))) m.style.display = "none"; });
       document.body.appendChild(m);
     }
-    var nm = name() || "Walk-in Guest";
+    var nm = walletDisplayName();
     m.querySelector("[data-gwm-name]").textContent = nm;
-    m.querySelector("[data-gwm-code]").textContent = myCode() ? ("Code: " + myCode()) : "Saved on this phone";
+    m.querySelector("[data-gwm-code]").textContent = walletOwner() ? "Owner" : (myCode() ? ("Code: " + myCode()) : "Saved on this phone");
     m.querySelector("[data-gwm-chips]").textContent = fmtNum(liveTotalChips());
-    var avBox = m.querySelector("[data-gwm-av]");
-    var avSrc = playerAvatarSrc();
-    if (avSrc) { avBox.innerHTML = ""; var im = document.createElement("img"); im.src = avSrc; im.alt = ""; im.style.cssText = "width:100%;height:100%;object-fit:cover"; im.onerror = function () { avBox.textContent = "💳"; }; avBox.appendChild(im); }
-    else avBox.textContent = "💳";
+    paintWalletFace(m);
     var slot = m.querySelector("[data-gwm-signin]");
     if (!slot.querySelector(".aoaSignin")) {
       slot.innerHTML = signinHtml("game-wallet");
@@ -927,13 +1213,41 @@
     var txt = fmtNum(chips);
     var sp = btn.querySelector("[data-gwp-chips]");
     if (sp && sp.textContent !== txt) sp.textContent = txt;
-    var nm = name();
+    var own = walletOwner();
+    var ownLabel = btn.querySelector("[data-gwp-owner]");
+    if (own && !ownLabel) {
+      ownLabel = document.createElement("span"); ownLabel.setAttribute("data-gwp-owner", "1");
+      ownLabel.textContent = "Gav 👑"; btn.insertBefore(ownLabel, sp);
+    } else if (!own && ownLabel) ownLabel.remove();
+    var icon = btn.firstElementChild;
+    if (icon) icon.style.display = own ? "none" : "";
+    btn.style.flexDirection = own ? "column" : "row";
+    btn.style.justifyContent = "center";
+    btn.style.gap = own ? "0" : "5px";
+    btn.style.height = own ? "32px" : "28px";
+    btn.style.padding = own ? "2px 7px" : "2px 9px";
+    if (ownLabel) ownLabel.style.cssText = "font-size:10px;line-height:12px";
+    if (sp) { sp.style.fontSize = own ? "11px" : ""; sp.style.lineHeight = own ? "13px" : ""; }
+    var nm = own ? "Gav 👑" : name();
+    btn.setAttribute("aria-label", (nm ? nm + ", " : "") + txt + " tokens. Open your wallet");
     btn.title = (nm ? nm + " · " : "") + txt + " Acid Tokens — tap for wallet & sign-in";
     placeGamePill(btn);
     var modal = document.getElementById("aoaGameWalletModal");
     if (modal && modal.style.display !== "none") {
       var mc = modal.querySelector("[data-gwm-chips]");
       if (mc && mc.textContent !== txt) mc.textContent = txt;
+      var mn = modal.querySelector("[data-gwm-name]");
+      var display = walletDisplayName();
+      if (mn && mn.textContent !== display) mn.textContent = display;
+      var code = modal.querySelector("[data-gwm-code]");
+      var codeTxt = own ? "Owner" : (myCode() ? ("Code: " + myCode()) : "Saved on this phone");
+      if (code && code.textContent !== codeTxt) code.textContent = codeTxt;
+      var signed = modal.querySelector("[data-pw-in]");
+      if (signed) {
+        var signedText = own && name() && name() !== "Gav" ? "Player account: " + name() : "You're in as " + (name() || "you");
+        if (signed.textContent !== signedText) signed.textContent = signedText;
+      }
+      paintWalletFace(modal);
     }
   }
 
@@ -946,8 +1260,10 @@
       return;
     }
     claim(true);
-    paintGamePill(); addHubDrawerSwitchLink();
-    setInterval(function () { claim(false); paintAll(); fillBackup(); ownerPanel(); ownerExtras(); syncHubProfile(); pwPaint(); addWelcomePassword(); paintGamePill(); addHubDrawerSwitchLink(); }, 600);
+    syncOwnerDisplay(true);
+    setInterval(function () { syncOwnerDisplay(false); }, 600);
+    paintGamePill(); addHubDrawerSwitchLink(); prepareFaceThumb();
+    setInterval(function () { claim(false); paintAll(); fillBackup(); ownerPanel(); ownerExtras(); syncHubProfile(); pwPaint(); addWelcomePassword(); paintGamePill(); addHubDrawerSwitchLink(); prepareFaceThumb(); }, 600);
     if (window.MutationObserver) new MutationObserver(function () { gateLink(); addWelcomePassword(); }).observe(document.documentElement, { childList: true, subtree: true });
     window.addEventListener("aoa-welcome-done", function () { setTimeout(function () { claim(true).then(function () { setTimeout(offerRemember, 800); }); }, 50); });
     window.addEventListener("aoa-profile-change", function () { setTimeout(function () { claim(true); }, 50); });
