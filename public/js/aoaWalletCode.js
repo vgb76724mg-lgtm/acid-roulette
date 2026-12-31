@@ -281,7 +281,7 @@
         el.textContent = j.permanent ? "✅ Permanent database connected · " + j.wallets + " wallets" : "⚠️ No permanent database yet · saved on the server " + (j.backend === "memory+file" ? "in memory + backup file" : j.backend) + " · " + j.wallets + " wallets" + (j.dbWanted && j.dbError ? " · database error" : "");
       });
     }
-    box.querySelector("#aoaOwnerPin").onchange = function () { pin(); status(); };
+    box.querySelector("#aoaOwnerPin").onchange = function () { pin(); status(); ownerPost("/api/aoa-wallet-owner/sms", {}, pin()).then(function (j) { var el = document.querySelector("[data-testid=owner-sms-counts]"); if (!el) return; if (!j || !j.ok) { el.textContent = "Texts: enter the owner PIN."; return; } el.textContent = "Texts today " + j.today + " (about $" + Number(j.costToday).toFixed(2) + ") · this month " + j.month + " (about $" + Number(j.costMonth).toFixed(2) + ") · daily cap " + j.dailyCap + (j.autoSms ? "" : " · automatic texting off"); var cap = document.querySelector("#aoaOwnerCap"); if (cap) cap.value = j.dailyCap; var pay = document.querySelector("#aoaOwnerPaying"); if (pay) pay.checked = !!j.payingOnly; }); };
     function show(j, key) {
       if (!j || !j.ok) { out.textContent = j && j.error === "notfound" ? "No wallet with that code." : "Could not look up (check PIN and code)."; return; }
       var w = j.wallet;
@@ -576,6 +576,184 @@
     }
   }, true);
 
+
+  // ---------- password sign-in (31 Dec 2026, Gavin: "just create a password then, and a forgot password thing") ----------
+  var signinHtmlBase = signinHtml;
+  var PW_IN = 'width:100%;box-sizing:border-box;min-height:46px;border-radius:12px;border:2px solid #18c3b8;padding:6px 12px;font-size:18px;font-weight:700';
+  var PW_BTN = 'width:100%;min-height:46px;margin-top:6px;border-radius:12px;border:2px solid #ffd23f;background:#ffd23f;color:#3a2208;font-weight:900;font-size:16px';
+  function pwPost(path, body) {
+    return nativeFetch.call(window, HUB + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { s: r.status, j: j || {} }; }); });
+  }
+  function phoneHere() {
+    try { if (localStorage.getItem("aoa_welcome_done_v1") === "1") return true; } catch (e) {}
+    try { if (sessionStorage.getItem("aoa_remember_opened_v1") === "1") return true; } catch (e) {}
+    return !!lsGet("aoa_pw_signed_v1", false);
+  }
+  signinHtml = function (where) {
+    var phone = signinHtmlBase(where).replace('class="aoaSignin"', 'class="aoaSigninPhone"').replace('data-testid="signin-' + where + '"', 'data-testid="signin-phone-' + where + '"');
+    return '<div class="aoaSignin" data-testid="signin-' + where + '" style="margin-top:10px;text-align:center">' +
+      '<div data-pw-main>' +
+      '<div style="font-size:14px;font-weight:900;margin-bottom:4px">Played before? Name + Password</div>' +
+      '<input type="text" autocomplete="username" data-pw-who data-testid="pw-who" placeholder="Your name or code" aria-label="Your name or code" style="' + PW_IN + '">' +
+      '<input type="password" autocomplete="current-password" data-pw-pass data-testid="pw-pass" placeholder="Password" aria-label="Password" style="' + PW_IN + ';margin-top:6px">' +
+      '<button type="button" data-pw-go data-testid="pw-go" style="' + PW_BTN + '">Sign in</button>' +
+      '<div><button type="button" data-pw-forgot data-testid="pw-forgot" style="background:none;border:0;color:#ffe9a8;text-decoration:underline;font-size:13px;min-height:32px">Forgot password?</button></div>' +
+      '</div>' +
+      '<div data-pw-in data-testid="pw-yourein" style="display:none;font-weight:900;font-size:15px"></div>' +
+      '<div data-pw-setbox style="display:none;margin-top:6px">' +
+      '<input type="password" autocomplete="new-password" data-pw-new data-testid="pw-new" placeholder="New password (6+ characters)" aria-label="New password" style="' + PW_IN + '">' +
+      '<button type="button" data-pw-save data-testid="pw-save" style="' + PW_BTN + '">Save password</button></div>' +
+      '<div data-pw-forgotbox style="display:none;margin-top:6px;text-align:left;font-size:13px;line-height:1.35">' +
+      '<div data-pw-foldhere style="display:none;margin-bottom:6px"><b>This phone knows you.</b> Choose a new password below, then tap Save password.</div>' +
+      '<div data-pw-foldaway>On your old phone, open the link you texted yourself (or sign in with your code and secret key), then tap <b>Forgot password?</b> there to choose a new one.<br>No old phone? Ask at the arcade for a reset code.</div>' +
+      '<div style="margin-top:6px"><input type="text" inputmode="numeric" data-pw-rcode data-testid="pw-reset-code" placeholder="Reset code from the arcade" aria-label="Reset code" style="' + PW_IN + '">' +
+      '<input type="text" data-pw-rwho data-testid="pw-reset-who" placeholder="Your code (e.g. SAM-4821)" aria-label="Your code" style="' + PW_IN + ';margin-top:6px">' +
+      '<input type="password" autocomplete="new-password" data-pw-rnew data-testid="pw-reset-new" placeholder="New password (6+ characters)" aria-label="New password" style="' + PW_IN + ';margin-top:6px">' +
+      '<button type="button" data-pw-rgo data-testid="pw-reset-go" style="' + PW_BTN + '">Set new password</button></div>' +
+      '</div>' +
+      '<div data-pw-msg data-testid="pw-msg" style="min-height:1.2em;font-size:13px;font-weight:700;margin-top:4px"></div>' +
+      '<details data-pw-phone style="margin-top:2px;text-align:center"><summary style="cursor:pointer;font-size:13px;opacity:.85;min-height:32px">Sign in with a phone code</summary>' + phone + '</details>' +
+      '</div>';
+  };
+  function pwPaint() {
+    var boxes = document.querySelectorAll(".aoaSignin");
+    for (var i = 0; i < boxes.length; i++) {
+      var b = boxes[i];
+      if (b.__pwPainted) continue;
+      b.__pwPainted = true;
+      var gate = b.getAttribute("data-testid") === "signin-gate";
+      if (phoneHere() && pid() && myKey()) {
+        b.querySelector("[data-pw-main]").style.display = "none";
+        var ph = b.querySelector("[data-pw-phone]"); if (ph) ph.style.display = "none";
+        var inn = b.querySelector("[data-pw-in]");
+        inn.style.display = "block";
+        inn.textContent = "You're in as " + (name() || "you");
+        if (!gate) {
+          var sb = b.querySelector("[data-pw-setbox]");
+          sb.style.display = "block";
+          sb.querySelector("[data-pw-save]").textContent = lsGet("aoa_pw_set_v1", false) ? "Change password" : "Set a password";
+        }
+      }
+    }
+  }
+  function pwErr(x) {
+    if (x.s === 429) return "Too many tries. Try again in 15 minutes.";
+    if (x.j && x.j.error === "several") return "More than one player has that name. Use your code instead.";
+    if (x.j && x.j.error === "short") return "Password needs at least 6 characters.";
+    return "";
+  }
+  function pwDone(j, msg) {
+    lsSet("aoa_pw_signed_v1", true);
+    applySignedIn(j);
+    msg.textContent = "You're in!";
+    setTimeout(function () { location.reload(); }, 500);
+  }
+  document.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target.closest("[data-pw-go],[data-pw-forgot],[data-pw-save],[data-pw-rgo]") : null;
+    if (!t) return;
+    e.preventDefault(); e.stopPropagation();
+    var box = t.closest(".aoaSignin");
+    var msg = box.querySelector("[data-pw-msg]");
+    if (t.hasAttribute("data-pw-go")) {
+      var who = box.querySelector("[data-pw-who]").value.trim();
+      var pass = box.querySelector("[data-pw-pass]").value;
+      if (!who || !pass) { msg.textContent = "Pop in your name and password"; return; }
+      msg.textContent = "One moment…";
+      pwPost("/api/aoa-password/login", { who: who, password: pass, fromPid: pid(), fromKey: myKey() }).then(function (x) {
+        if (x.j.ok && x.j.pid) { lsSet("aoa_pw_set_v1", true); pwDone(x.j, msg); }
+        else msg.textContent = pwErr(x) || "That name and password didn't match.";
+      }).catch(function () { msg.textContent = "Can't reach the arcade just now."; });
+    } else if (t.hasAttribute("data-pw-forgot")) {
+      var fb = box.querySelector("[data-pw-forgotbox]");
+      fb.style.display = fb.style.display === "none" ? "block" : "none";
+      if (phoneHere() && pid() && myKey()) {
+        fb.querySelector("[data-pw-foldhere]").style.display = "block";
+        fb.querySelector("[data-pw-foldaway]").style.display = "none";
+        var sb2 = box.querySelector("[data-pw-setbox]");
+        sb2.style.display = "block";
+        fb.querySelector("[data-pw-foldhere]").appendChild(sb2);
+      }
+      checkSms().then(function (on) {
+        if (on) { var d = box.querySelector("[data-pw-phone]"); if (d) { d.open = true; } msg.textContent = "Or use Sign in with a phone code, then set a new password."; }
+      });
+    } else if (t.hasAttribute("data-pw-save")) {
+      var np = box.querySelector("[data-pw-new]").value;
+      if (np.length < 6) { msg.textContent = "Password needs at least 6 characters."; return; }
+      claim(false).then(function () {
+        return pwPost("/api/aoa-password/set", { pid: pid(), key: myKey(), password: np });
+      }).then(function (x) {
+        if (x.j.ok) { lsSet("aoa_pw_set_v1", true); msg.textContent = "Password saved. Next time, sign in with your name and password."; t.textContent = "Change password"; box.querySelector("[data-pw-new]").value = ""; }
+        else msg.textContent = pwErr(x) || "Couldn't save that. Try again.";
+      }).catch(function () { msg.textContent = "Can't reach the arcade just now."; });
+    } else if (t.hasAttribute("data-pw-rgo")) {
+      var rc = box.querySelector("[data-pw-rcode]").value.trim();
+      var rw = box.querySelector("[data-pw-rwho]").value.trim();
+      var rn = box.querySelector("[data-pw-rnew]").value;
+      if (rn.length < 6) { msg.textContent = "Password needs at least 6 characters."; return; }
+      pwPost("/api/aoa-password/reset", { resetCode: rc, who: rw, password: rn, fromPid: pid(), fromKey: myKey() }).then(function (x) {
+        if (x.j.ok && x.j.pid) { lsSet("aoa_pw_set_v1", true); pwDone(x.j, msg); }
+        else msg.textContent = pwErr(x) || "That reset code didn't work.";
+      }).catch(function () { msg.textContent = "Can't reach the arcade just now."; });
+    }
+  }, true);
+
+  // Optional password when a player enters their name on the welcome card.
+  var pendingPw = "";
+  function addWelcomePassword() {
+    var card = document.querySelector("#aoaWelcome .awwCard");
+    if (!card || card.querySelector("#aoaPwOptional")) return;
+    var anchor = card.querySelector("#awwErr");
+    if (!anchor) return;
+    var d = document.createElement("div");
+    d.id = "aoaPwOptional"; d.dataset.testid = "welcome-password-wrap";
+    d.style.cssText = "margin:6px 0 2px;text-align:left";
+    d.innerHTML = '<label for="aoaPwOptionalIn" style="display:block;font-size:13px;font-weight:800">Password <span style="opacity:.7;font-weight:600">optional, so a new phone can sign in</span></label>' +
+      '<input id="aoaPwOptionalIn" data-testid="welcome-password" type="password" autocomplete="new-password" maxlength="64" placeholder="6+ characters" style="' + PW_IN + ';min-height:42px">';
+    anchor.after(d);
+    d.querySelector("input").addEventListener("input", function (ev) { pendingPw = ev.target.value; });
+  }
+  function savePendingPassword() {
+    var pw = pendingPw;
+    if (!pw) return;
+    if (pw.length < 6) return;
+    pendingPw = "";
+    claim(true).then(function () { return pwPost("/api/aoa-password/set", { pid: pid(), key: myKey(), password: pw }); })
+      .then(function (x) { if (x && x.j && x.j.ok) lsSet("aoa_pw_set_v1", true); }).catch(function () {});
+  }
+  window.addEventListener("aoa-welcome-done", function () { savePendingPassword(); });
+
+  // Owner: text counts, daily cap, paying-only toggle, one-time password reset code.
+  function ownerExtras() {
+    var box = document.getElementById("aoaWalletOwner");
+    if (!box || box.querySelector("#aoaOwnerSms")) return;
+    var d = document.createElement("div");
+    d.id = "aoaOwnerSms"; d.dataset.testid = "owner-sms";
+    d.style.cssText = "margin-top:8px;border-top:1px dashed #ffd23f;padding-top:6px";
+    d.innerHTML = '<div data-testid="owner-sms-counts">Texts: …</div>' +
+      '<div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap"><label>Daily text cap <input id="aoaOwnerCap" type="number" min="0" style="width:60px"></label><button type="button" id="aoaOwnerCapSave">Save</button></div>' +
+      '<label style="display:block;margin-top:4px"><input type="checkbox" id="aoaOwnerPaying"> Automatic texts for paying members only</label>' +
+      '<div style="margin-top:4px"><button type="button" id="aoaOwnerResetCode" data-testid="owner-reset-code">Password reset code</button></div>';
+    box.appendChild(d);
+    function pin() { var v = (box.querySelector("#aoaOwnerPin") || {}).value || ""; return String(v).trim() || ownerPin(); }
+    function showSms(j) {
+      if (!j || !j.ok) { d.querySelector("[data-testid=owner-sms-counts]").textContent = "Texts: enter the owner PIN."; return; }
+      d.querySelector("[data-testid=owner-sms-counts]").textContent = "Texts today " + j.today + " (about $" + Number(j.costToday).toFixed(2) + ") · this month " + j.month + " (about $" + Number(j.costMonth).toFixed(2) + ") · daily cap " + j.dailyCap + (j.autoSms ? "" : " · automatic texting off");
+      d.querySelector("#aoaOwnerCap").value = j.dailyCap;
+      d.querySelector("#aoaOwnerPaying").checked = !!j.payingOnly;
+    }
+    ownerPost("/api/aoa-wallet-owner/sms", {}, ownerPin()).then(showSms);
+    d.querySelector("#aoaOwnerCapSave").onclick = function () { ownerPost("/api/aoa-wallet-owner/sms", { dailyCap: Number(d.querySelector("#aoaOwnerCap").value) }, pin()).then(showSms); };
+    d.querySelector("#aoaOwnerPaying").onchange = function () { ownerPost("/api/aoa-wallet-owner/sms", { payingOnly: d.querySelector("#aoaOwnerPaying").checked }, pin()).then(showSms); };
+    d.querySelector("#aoaOwnerResetCode").onclick = function () {
+      ownerPost("/api/aoa-wallet-owner/reset-code", { code: box.querySelector("#aoaOwnerCode").value }, pin()).then(function (j) {
+        var out = box.querySelector("#aoaOwnerOut");
+        if (j && j.ok) out.innerHTML = "<b>" + esc(j.wallet.code) + "</b>: one-time password reset code <b data-testid=owner-reset-value>" + esc(j.resetCode) + "</b> (30 minutes). They tap Forgot password? and enter it with their code.";
+        else out.textContent = "Could not make a reset code (check PIN and code).";
+      });
+    };
+  }
+
   function boot() {
     if (pendingToken) {
       openRemember(pendingToken).then(function (ok) {
@@ -585,8 +763,8 @@
       return;
     }
     claim(true);
-    setInterval(function () { claim(false); paintAll(); fillBackup(); ownerPanel(); syncHubProfile(); }, 1500);
-    if (window.MutationObserver) new MutationObserver(function () { gateLink(); }).observe(document.documentElement, { childList: true, subtree: true });
+    setInterval(function () { claim(false); paintAll(); fillBackup(); ownerPanel(); ownerExtras(); syncHubProfile(); pwPaint(); addWelcomePassword(); }, 1500);
+    if (window.MutationObserver) new MutationObserver(function () { gateLink(); addWelcomePassword(); }).observe(document.documentElement, { childList: true, subtree: true });
     window.addEventListener("aoa-welcome-done", function () { setTimeout(function () { claim(true).then(function () { setTimeout(offerRemember, 800); }); }, 50); });
     window.addEventListener("aoa-profile-change", function () { setTimeout(function () { claim(true); }, 50); });
   }
