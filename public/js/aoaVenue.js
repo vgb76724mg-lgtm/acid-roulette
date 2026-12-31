@@ -20,9 +20,19 @@
   if (!Array.isArray(hist)) hist = [];
   var hostVenue = "", touched = false;
   function pid() { try { var v = JSON.parse(ls("aoa_shared_wallet_pid_v1")); return typeof v === "string" ? v : ""; } catch (e) { return ""; } }
+  function pushVenue() {
+    try {
+      var s = window.__aoaRouletteSocket;
+      if (s && s.emit) s.emit("aoaVenue", { aoaVenue: venue || "", venue: venue || "" });
+    } catch (e) {}
+    try {
+      if (window.__aoaVenueSock && window.__aoaVenueSock.readyState === 1) window.__aoaVenueSock.send(JSON.stringify({ t: "aoaVenue", venue: venue || "" }));
+    } catch (e) {}
+  }
   function remember(v) {
     venue = v; lsSet(K, v); cookieSet(v);
     if (v && v !== "Home") { hist = [v].concat(hist.filter(function (h) { return h !== v; })).slice(0, 4); lsSet(KH, JSON.stringify(hist)); }
+    pushVenue();
     var p = pid();
     if (p && v) { try { fetch(HUB + "/api/aoa-venue/" + encodeURIComponent(p), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ v: v, h: hist }) }).catch(function () {}); } catch (e) {} }
   }
@@ -54,7 +64,7 @@
     return data;
   }
   var OS = WebSocket.prototype.send;
-  WebSocket.prototype.send = function (d) { return OS.call(this, withVenue(d)); };
+  WebSocket.prototype.send = function (d) { try { window.__aoaVenueSock = this; } catch (e) {} return OS.call(this, withVenue(d)); };
   function hookIo() {
     if (!window.io || window.io.__aoaVenue) return;
     var orig = window.io;
@@ -106,7 +116,7 @@
     });
   }
   function anchor() {
-    var sels = ["#awwName", "#nameIn", "input[placeholder*='nickname' i]", "input.name-in", "#whoLine", "#codeIn"];
+    var sels = ["#awwName", "#nameIn", "input[placeholder*='nickname' i]", "input.name-in", "#whoLine", "#codeIn", "#joinName"];
     for (var i = 0; i < sels.length; i++) { var e = document.querySelector(sels[i]); if (e) return e; }
     return null;
   }
@@ -145,5 +155,14 @@
   }, true);
   function start() { place(); pullProfile(); pullHost(); var n = 0; var t = setInterval(function () { place(); if (++n > 60) clearInterval(t); }, 500); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+  setInterval(function () {
+    try {
+      var s = window.__aoaRouletteSocket;
+      if (!s || !s.connected || !venue) return;
+      if (s.__aoaVenueSent === venue && s.__aoaVenueSid === s.id) return;
+      s.__aoaVenueSent = venue; s.__aoaVenueSid = s.id;
+      s.emit("aoaVenue", { aoaVenue: venue, venue: venue });
+    } catch (e) {}
+  }, 1500);
   window.aoaVenue = { get: function () { return venue; } };
 })();

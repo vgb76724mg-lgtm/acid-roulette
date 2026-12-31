@@ -130,6 +130,17 @@
       vp.classList.add("aoaFlow");
       vp.classList.remove("aoaDock");
       dock = false;
+    } else if ((GAME === "roulette" || GAME === "pontoon" || GAME === "poker" || GAME === "quiz") && (innerWidth <= 820 || innerHeight > innerWidth)) {
+      var anchor = null;
+      if (GAME === "roulette") anchor = document.querySelector("#app header.topbar, #app .topbar");
+      else if (GAME === "quiz") anchor = document.querySelector("header.topbar") || document.querySelector("#hudRig");
+      else anchor = document.querySelector("#root .tv");
+      if (anchor) {
+        if (anchor.firstChild !== vp) anchor.insertBefore(vp, anchor.firstChild);
+        vp.classList.add("aoaFlow");
+        vp.classList.remove("aoaDock");
+        dock = false;
+      }
     } else if (vp.classList.contains("aoaFlow")) { vp.classList.remove("aoaFlow"); if (vp.parentNode !== document.body) document.body.appendChild(vp); }
     if (dock && !vp.hidden) return vp.getBoundingClientRect().height + 4;
     return 0;

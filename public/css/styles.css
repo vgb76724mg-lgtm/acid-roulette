@@ -1226,3 +1226,8 @@ body.tv-qr-forced .tv-interval-qr[hidden] { display: flex; }
 
 /* OLL-352: invited friend waiting for the next spin at a 2+ human table */
 .angry-next{display:inline-block;margin-left:3px;font-size:10px;font-weight:900;padding:1px 5px;border-radius:999px;background:#b71c1c;color:#fff;white-space:nowrap}
+
+/* Tablet TV: keep the player list from painting under the docked Venues strip (JS47) */
+@media (min-width: 821px) and (orientation: landscape) {
+  .tv-leaderboard { overflow: hidden !important; max-height: calc(100vh - var(--aoaTickerH, 52px) - 210px) !important; }
+}
