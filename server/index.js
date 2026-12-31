@@ -1,3 +1,4 @@
+import { installVenueIo } from "./aoaVenueSide.js";
 import { qrSvgPath } from "../public/js/qr.js";
 // Acid Roulette — Express + Socket.IO Server (FREE PLAY-MONEY ACID CHIPS ONLY)
 import express from "express";
@@ -11,6 +12,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, "../public");
 
 const app = express();
+
+app.get("/api/aoa-room-venue", (req, res) => { const code = String(req.query.room || "").toUpperCase(); const v = (globalThis.__aoaRoomVenue && globalThis.__aoaRoomVenue.get(code)) || ""; res.set("Cache-Control", "no-store").json({ ok: true, venue: v }); });
 app.disable("x-powered-by");
 
 app.get("/healthz", (_req, res) => {
@@ -91,6 +94,7 @@ const io = new Server(httpServer, {
 attachSocketIO(io);
 
 const port = Number(process.env.PORT || 3004);
+installVenueIo(io, app);
 httpServer.listen(port, "0.0.0.0", () => {
   console.log("Acid Roulette (free play-money) listening on :" + port);
 });

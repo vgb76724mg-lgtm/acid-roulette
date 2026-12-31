@@ -29,7 +29,7 @@ let aoaMissFlip = 0;
 const CHIP_VALUES = [10, 25, 100, 500, 1000];
 const EMOJIS = ["🔥", "🥂", "🎯", "😂", "💥", "😱"];
 
-const socket = window.io();
+const socket = window.io(); window.__aoaRouletteSocket = socket;
 
 const ui = {
   route: normalizeRoute(window.location.pathname),
