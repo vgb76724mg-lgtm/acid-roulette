@@ -51,7 +51,7 @@
   function lsGet(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   function ownerCfg() { return Object.assign({ enabled: true, shimmer: true, size: SIZE }, lsGet(OWNER_KEY, {}) || {}); }
-  function shown() { return ownerCfg().enabled && lsGet(PLAYER_KEY, true) !== false; }
+  function shown() { return ownerCfg().enabled && lsGet(PLAYER_KEY, true) !== false && !settingsPanelOpen(); }
 
   // ---------- track this page's sockets (to talk to the server and to cash out tables) ----------
   var socks = [];
@@ -327,8 +327,43 @@
     sels.forEach(function (sel) { document.querySelectorAll(sel).forEach(function (el) { if (!el.classList.contains("aoaPzHideDup")) el.classList.add("aoaPzHideDup"); }); });
   }
 
+  // Item 4 (31 Dec 2026, JS47): roll out the Blackjack Settings overlap fix — while Settings is open, nothing floats over it
+  // (pause button, pause card, nudges, friend pop-up, contact help). Isolated to this layer.
+  var SETTINGS_GAMES = ["quiz", "pontoon", "poker", "roulette"];
+  function settingsPanelOpen() {
+    if (SETTINGS_GAMES.indexOf(GAME) < 0) return false;
+    var cands = [document.getElementById("settings"), document.querySelector('[data-testid="settings-drawer"]'), document.querySelector('[data-testid="rules-drawer"]'), document.getElementById("fuseModal")];
+    for (var i = 0; i < cands.length; i++) {
+      var el = cands[i];
+      if (!el || el.hidden || el.classList.contains("hidden")) continue;
+      var cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      if (el.getClientRects().length === 0) continue;
+      return true;
+    }
+    return false;
+  }
+  var SETTINGS_COVER_CSS = "html.aoaSettingsOpen #aoaPauseBtn,html.aoaSettingsOpen #aoaPauseMenu,html.aoaSettingsOpen #stallPill,html.aoaSettingsOpen .stallPill,html.aoaSettingsOpen #lapPill,html.aoaSettingsOpen .lapPill,html.aoaSettingsOpen .pkNudge,html.aoaSettingsOpen #aoaFriendPop,html.aoaSettingsOpen #aoaContactHelp,html.aoaSettingsOpen .aoaNudge,html.aoaSettingsOpen .glistenText,html.aoaSettingsOpen #aoaStallPill{visibility:hidden!important;pointer-events:none!important}";
+  var settingsWas = false;
+  function syncSettingsCover() {
+    var open = settingsPanelOpen();
+    if (open === settingsWas && document.documentElement.classList.contains("aoaSettingsOpen") === open) return;
+    settingsWas = open;
+    document.documentElement.classList.toggle("aoaSettingsOpen", open);
+    if (open && isOpen) closeMenu();
+    place();
+  }
+  function watchSettingsCover() {
+    if (SETTINGS_GAMES.indexOf(GAME) < 0) return;
+    var css = document.createElement("style"); css.id = "aoaSettingsCoverCSS"; css.textContent = SETTINGS_COVER_CSS; document.head.appendChild(css);
+    new MutationObserver(syncSettingsCover).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "style"] });
+    NAT.si.call(window, syncSettingsCover, 500);
+    syncSettingsCover();
+  }
+
   function boot() {
     document.body.appendChild(btn); document.body.appendChild(menu);
+    watchSettingsCover();
     place(); hideDupes();
     NAT.si.call(window, function () { hideDupes(); if (btn.hidden === shown()) place(); if (GAME === "pontoon" && !btn.hidden) avoidSeats(); }, 1500);
     window.addEventListener("resize", place);
