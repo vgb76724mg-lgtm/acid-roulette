@@ -39,7 +39,7 @@
 
   var isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   var isHub = !!document.querySelector(".hub-shell") || /arcades-on-acid-hub/.test(location.hostname) || (isLocal && /:6472$/.test(location.host));
-  var HUB = isLocal ? HUB_LOCAL : HUB_LIVE;
+  var HUB = isLocal ? (lsGet("aoa_hub_local_override_v1", null) || HUB_LOCAL) : HUB_LIVE; // local test override only
   var SITE = (function () {
     var h = location.hostname + " " + (document.title || "");
     if (isHub) return "hub";
@@ -288,7 +288,7 @@
   }
 
   // ---------- carrying the ledger between sites ----------
-  function packForCarry() { ensureMember(); notePass(); playerName(); return { p: L.pid, e: L.e, li: L.li, fr: L.fr, fx: L.fx || 0, m: L.m, n: L.n || null, pass: L.pass || null }; }
+  function packForCarry() { ensureMember(); notePass(); playerName(); var o = { p: L.pid, e: L.e, li: L.li, fr: L.fr, fx: L.fx || 0, m: L.m, n: L.n || null, pass: L.pass || null }; try { var wk = lsGet("aoa_wallet_key_v1", ""); if (typeof wk === "string" && wk) { o.k = wk; var wc = lsGet("aoa_wallet_code_v1", ""); if (wc) o.c = wc; } } catch (e) {} return o; }
   function b64e(s) { return btoa(unescape(encodeURIComponent(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
   function b64d(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return decodeURIComponent(escape(atob(s))); }
   var NAME_TAG = "AOASW1:";
