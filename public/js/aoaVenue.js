@@ -113,7 +113,9 @@
   function place() {
     var oldBox = document.getElementById("aoaVenueBox"); if (oldBox) { if (oldBox.isConnected && oldBox.getClientRects().length) return; oldBox.remove(); }
     if (/\/tv\b/.test(location.pathname)) return;
-    var a = anchor(); if (!a) return;
+    var a = anchor();
+    if (!a && GAME === "roulette") { var cards = document.querySelector(".lobby-cards"); if (cards && cards.getClientRects().length) { build(); cards.parentNode.insertBefore(box, cards); fill(); paintChips(); } return; }
+    if (!a) return;
     build();
     var host = a.closest(".lobbyCard, .card, section, form") || a.parentNode;
     if (a.id === "whoLine") a.parentNode.insertBefore(box, a.nextSibling);

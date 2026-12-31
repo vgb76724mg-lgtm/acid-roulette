@@ -24,7 +24,7 @@ function list(code) {
 }
 function pushTvs(code, send) {
   const payload = { t: "aoaVenues", type: "aoaVenues", code, hostVenue: roomVenue.get(code) || "", players: list(code) };
-  for (const s of members(code)) { if (s.__aoaRole === "tv" && !s.__aoaGone) { try { send(s, payload); } catch {} } }
+  for (const s of members(code)) { if (!s.__aoaGone) { try { send(s, payload); } catch {} } }
 }
 
 function codeFrom(m) {
@@ -49,7 +49,7 @@ export function installVenueWs(wss, app, game) {
         const m = JSON.parse(typeof data === "string" ? data : Buffer.isBuffer(data) ? data.toString() : "");
         const t = m.t || m.type;
         const code = codeFrom(m);
-        if (code && ["hosted", "joined", "welcome", "state", "tv", "tickets"].includes(t)) {
+        if (code && ["hosted", "joined", "welcome", "state", "tv", "tickets", "aoaWaiting"].includes(t)) {
           if (ws.__aoaCode !== code) { ws.__aoaCode = code; members(code).add(ws); }
           if (t === "hosted" || t === "tv" || (t === "welcome" && m.role === "tv")) ws.__aoaRole = "tv";
           if (t === "joined" || t === "tickets") { if (m.name) ws.__aoaName = m.name; }

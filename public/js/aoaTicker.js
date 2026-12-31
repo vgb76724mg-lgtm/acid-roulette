@@ -48,17 +48,30 @@
   // ---- DOM ----
   function css() {
     var s = document.createElement("style"); s.id = "aoaTickerCss";
-    s.textContent = "#aoaTicker{position:fixed;left:0;right:0;bottom:0;height:clamp(44px,6.2vh,76px);z-index:9990;display:flex;align-items:stretch;overflow:hidden;background:linear-gradient(90deg,rgba(8,6,30,.78),rgba(20,10,50,.72));border-top:3px solid rgba(255,211,77,.85);box-shadow:0 -4px 24px rgba(255,60,200,.25);font-family:inherit;backdrop-filter:blur(3px)}" +
+    s.textContent = "#aoaTicker{position:fixed !important;left:0;right:0;bottom:0;height:clamp(44px,6.2vh,76px);z-index:9990;display:flex;align-items:stretch;overflow:hidden;background:linear-gradient(90deg,rgba(8,6,30,.78),rgba(20,10,50,.72));border-top:3px solid rgba(255,211,77,.85);box-shadow:0 -4px 24px rgba(255,60,200,.25);font-family:inherit;backdrop-filter:blur(3px)}" +
       "#aoaTicker .tkBrand{flex:0 0 auto;display:flex;align-items:center;padding:0 18px;background:linear-gradient(180deg,#ff3cc8,#8a1fd1);color:#fff;font-weight:900;font-size:clamp(18px,2.4vh,30px);letter-spacing:1px;text-shadow:0 0 8px #fff6}" +
       "#aoaTicker .tkWin{flex:1;overflow:hidden;position:relative}" +
       "#aoaTicker .tkRun{position:absolute;top:0;bottom:0;display:flex;align-items:center;white-space:nowrap;will-change:transform;color:#fff6cf;font-weight:800;font-size:clamp(22px,3.6vh,42px);text-shadow:0 0 10px rgba(255,200,80,.55),0 2px 2px #000}" +
       "#aoaTicker .tkItem{padding:0 1.2em}#aoaTicker .tkSep{color:#3cf0ff;padding:0 .4em}" +
-      "#aoaVenuesPlaying{position:fixed;left:12px;bottom:calc(clamp(44px,6.2vh,76px) + 10px);z-index:9989;min-width:180px;max-width:32vw;padding:8px 12px;border-radius:12px;background:rgba(8,6,30,.62);border:1.5px solid rgba(60,240,255,.55);color:#fff;font-size:clamp(14px,1.9vh,22px);line-height:1.3}" +
+      "#aoaVenuesPlaying{position:fixed;right:12px;top:34%;z-index:9989;min-width:180px;max-width:32vw;padding:8px 12px;border-radius:12px;background:rgba(8,6,30,.62);border:1.5px solid rgba(60,240,255,.55);color:#fff;font-size:clamp(14px,1.9vh,22px);line-height:1.3}" +
+      "#aoaVenuesPlaying.aoaDock{top:auto !important;left:8px !important;right:46px !important;bottom:var(--aoaTickerOnly,52px) !important;transform:none !important;max-width:none !important;min-width:0;width:auto;display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline;padding:3px 10px;font-size:clamp(13px,1.9vh,20px);border-radius:10px 10px 0 0}" +
+      "#aoaVenuesPlaying.aoaDock[hidden]{display:none}" +
+      "#aoaVenuesPlaying.aoaDock b{display:inline;margin:0 4px 0 0}#aoaVenuesPlaying.aoaDock div{display:inline}" +
+      "#aoaVenuesPlaying.aoaFlow{position:static !important;order:-1;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;justify-content:center;width:auto;max-width:96vw !important;margin:6px auto;padding:4px 10px;transform:none !important}" +
+      "#aoaVenuesPlaying.aoaFlow[hidden]{display:none}" +
+      "#aoaVenuesPlaying.aoaFlow b{display:inline;margin:0 4px 0 0}#aoaVenuesPlaying.aoaFlow div{display:inline}" +
       "#aoaVenuesPlaying b{display:block;color:#3cf0ff;font-size:.9em;letter-spacing:1px;margin-bottom:2px}#aoaVenuesPlaying .vpV{color:#ffe27a;font-weight:800}" +
       "#aoaTickerGear{position:fixed;left:6px;bottom:calc(clamp(44px,6.2vh,76px) + 6px);z-index:9991;opacity:.45;background:rgba(0,0,0,.4);color:#fff;border:1px solid #fff5;border-radius:8px;font-size:16px;padding:2px 7px}" +
       "#aoaTickerOwn{position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}" +
       "#aoaTickerOwn .c{background:#12143a;border:2px solid #ffd34d;border-radius:16px;padding:20px 24px;color:#fff;min-width:320px;font-size:20px}#aoaTickerOwn label{display:block;margin:10px 0}#aoaTickerOwn input[type=password]{font-size:24px;width:120px;text-align:center}" +
-      "body.aoaHasTicker{padding-bottom:clamp(44px,6.2vh,76px)}" +
+      "body.aoaHasTicker{padding-bottom:var(--aoaTickerH,52px)}" +
+      "@media (max-width:899px),(orientation:portrait){body.aoaHasTicker .tv-qr-card svg,body.aoaHasTicker .tv-qr-card canvas,body.aoaHasTicker .tv-qr-card img{max-height:22vh !important;width:auto !important}}" +
+      ":root{--aoaTickerH:clamp(44px,6.2vh,76px)}" +
+      "body.aoaHasTicker .drawer,body.aoaHasTicker #drawer,body.aoaHasTicker .optsMenu,body.aoaHasTicker [class*=drawer]{padding-bottom:calc(var(--aoaTickerH,52px) + 16px) !important;box-sizing:border-box}" +
+      "body.aoaHasTicker .drawer,body.aoaHasTicker #drawer{height:calc(100vh - var(--aoaTickerH,52px)) !important;overflow:auto !important}" +
+      ".aoaVn{display:block;font-size:.72em;font-weight:700;color:#ffe27a;white-space:nowrap;line-height:1.1}.aoaNm{display:block;line-height:1.1}" +
+      ".seat .nm:has(.aoaVn),.nm:has(.aoaVn){white-space:normal;overflow:visible;text-overflow:clip;max-width:none}" +
+      "#aoaTickerOwn .c{max-height:calc(100vh - var(--aoaTickerH,52px) - 20px);overflow:auto}" +
       "@media (max-width:900px){#aoaVenuesPlaying{max-width:46vw}}";
     document.head.appendChild(s);
   }
@@ -76,6 +89,136 @@
     requestAnimationFrame(step);
     applyOff();
   }
+
+  function isContent(e) {
+    if (!e) return false;
+    if (e.closest("#aoaVenuesPlaying,#aoaTicker,#aoaTickerGear,#aoaHomeHint,.toast")) return false;
+    var tag = e.tagName;
+    if (/^(IMG|CANVAS|SVG|BUTTON|INPUT|SELECT|A|svg|path|rect|circle|text|image)$/i.test(tag) || e.closest("button,a")) return true;
+    for (var n = e.firstChild; n; n = n.nextSibling) if (n.nodeType === 3 && n.textContent.trim()) return true;
+    return false;
+  }
+  function hitsContent(r) {
+    if (r.width < 4 || r.height < 4) return false;
+    var sx = Math.max(6, r.width / 14), sy = Math.max(5, r.height / 8);
+    for (var y = r.top + 3; y < r.bottom - 1; y += sy) for (var x = r.left + 3; x < r.right - 1; x += sx) {
+      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+      if (isContent(document.elementFromPoint(x, y))) return true;
+    }
+    return false;
+  }
+  function placeVenues() {
+    var vp = document.getElementById("aoaVenuesPlaying"); if (!vp) return 0;
+    var drawerOpen = false;
+    var dr = document.getElementById("drawer");
+    if (dr) { var dcs = getComputedStyle(dr); var drr = dr.getBoundingClientRect(); if (dcs.display !== "none" && dcs.visibility !== "hidden" && drr.width > 10 && drr.left < innerWidth - 10 && drr.right > 10 && !dr.classList.contains("hidden")) drawerOpen = true; }
+    var dock = drawerOpen;
+    if (!dock && !vp.hidden) {
+      vp.classList.remove("aoaDock");
+      // temporarily restore the game default spot
+      if (GAME === "blackjack") { vp.style.bottom = "auto"; vp.style.right = "auto"; vp.style.left = "50%"; vp.style.transform = "translateX(-50%)"; vp.style.top = "6px"; }
+      else { vp.style.left = ""; vp.style.right = ""; vp.style.top = ""; vp.style.transform = ""; vp.style.bottom = ""; }
+      if (GAME === "blackjack" && innerWidth < 900) dock = true;
+      else { var pv = vp.style.visibility; vp.style.visibility = "hidden"; dock = hitsContent(vp.getBoundingClientRect()); vp.style.visibility = pv; }
+    } else if (vp.hidden) dock = vp.classList.contains("aoaDock") && drawerOpen;
+    vp.classList.toggle("aoaDock", dock);
+    // portrait Bingo: the docked strip would sit on the caller bubble, so put the venues list in the page flow instead
+    if ((GAME === "bingo" || GAME === "blackjack") && (innerWidth <= 820 || innerHeight > innerWidth)) {
+      var ft = document.querySelector("footer.controls");
+      if (GAME === "blackjack") { var tv = document.querySelector("main.tv .tvTop"); if (tv && tv.nextSibling !== vp) tv.parentNode.insertBefore(vp, tv.nextSibling); }
+      else { var jn = document.querySelector("main.hall .join"); if (jn && vp.parentNode !== jn) jn.appendChild(vp); }
+      vp.classList.add("aoaFlow");
+      vp.classList.remove("aoaDock");
+      dock = false;
+    } else if (vp.classList.contains("aoaFlow")) { vp.classList.remove("aoaFlow"); if (vp.parentNode !== document.body) document.body.appendChild(vp); }
+    if (dock && !vp.hidden) return vp.getBoundingClientRect().height + 4;
+    return 0;
+  }
+  // Reserve ticker space (Gavin player-perspective rule): lift bottom-anchored bars/controls above the ticker.
+  function tickerH() { var b = document.getElementById("aoaTicker"); return b && b.style.display !== "none" ? b.getBoundingClientRect().height : 0; }
+  var lifted = [];
+  function reserve() {
+    var th = tickerH();
+    document.documentElement.style.setProperty("--aoaTickerOnly", (th || 0) + "px");
+    var vh0 = th ? placeVenues() : 0;
+    var h = th + vh0;
+    document.documentElement.style.setProperty("--aoaTickerH", (h || 0) + "px");
+    lifted = lifted.filter(function (x) { return x.el.isConnected; });
+    if (!h) { lifted.forEach(function (x) { x.el.style.bottom = x.bottom; }); return; }
+    var all = document.body.querySelectorAll("*");
+    var vh = innerHeight;
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.id === "aoaTicker" || el.id === "aoaVenuesPlaying" || el.id === "aoaTickerGear" || el.closest("#aoaTicker,#aoaTickerOwn")) continue;
+      var cs = getComputedStyle(el);
+      if (cs.position !== "fixed" && cs.position !== "sticky") continue;
+      var known = lifted.find(function (x) { return x.el === el; });
+      var r = el.getBoundingClientRect();
+      if (!r.height || r.height > vh * 0.6) continue;
+      if (!known) {
+        var b = parseFloat(cs.bottom);
+        var anchoredBottom = cs.bottom !== "auto" && !isNaN(b) && b < 140;
+        var nearBottom = r.bottom > vh - 140 && r.top > vh * 0.5;
+        if (!(anchoredBottom || nearBottom)) continue;
+        if (cs.position === "fixed" && cs.top !== "auto" && !anchoredBottom) continue;
+        known = { el: el, bottom: el.style.bottom, base: cs.bottom !== "auto" && !isNaN(b) ? b : 0 };
+        lifted.push(known);
+      }
+      var want = (known.base + h) + "px";
+      if (el.style.bottom !== want) el.style.bottom = want;
+    }
+    // shrink layout roots that fill the viewport (100vh shells ignore body padding)
+    var roots = document.body.querySelectorAll("*");
+    for (var j = 0; j < roots.length; j++) {
+      var re = roots[j];
+      if (re.id === "aoaTicker" || re.closest("#aoaTicker,#aoaTickerOwn,#aoaVenuesPlaying")) continue;
+      var rcs = getComputedStyle(re);
+      if (rcs.position === "fixed") continue;
+      var rr = re.getBoundingClientRect();
+      var marked = re.getAttribute("data-aoa-shrunk");
+      if (!h) { if (marked) { re.style.height = re.getAttribute("data-aoa-h0") || ""; re.style.maxHeight = re.getAttribute("data-aoa-mh0") || ""; re.removeAttribute("data-aoa-shrunk"); } continue; }
+      if (marked && re.classList.contains("tv") && GAME === "blackjack" && innerWidth < 900) { re.style.height = re.getAttribute("data-aoa-h0") || ""; re.style.maxHeight = re.getAttribute("data-aoa-mh0") || ""; re.removeAttribute("data-aoa-shrunk"); continue; }
+      if (marked) { var wantH = (vh - h) + "px"; if (re.style.height !== wantH) { re.style.setProperty("height", wantH, "important"); re.style.setProperty("max-height", wantH, "important"); } continue; }
+      if (rr.top > 2 || rr.height < vh - 2) continue;
+      if (re.classList.contains("tv") && GAME === "blackjack" && innerWidth < 900) continue;
+      if (re.parentNode !== document.body && !(re.parentNode && re.parentNode.id === "root") && !(re.parentNode && re.parentNode.parentNode === document.body)) continue;
+      re.setAttribute("data-aoa-shrunk", "1");
+      re.setAttribute("data-aoa-h0", re.style.height || "");
+      re.setAttribute("data-aoa-mh0", re.style.maxHeight || "");
+      re.style.setProperty("height", (vh - h) + "px", "important");
+      re.style.setProperty("max-height", (vh - h) + "px", "important");
+    }
+    // side panels / stacked TV pages: keep their last controls above the ticker and reachable
+    var panels = document.querySelectorAll(".tv-side, .tv-layout, main.tv, #stage");
+    for (var k = 0; k < panels.length; k++) {
+      var pe = panels[k];
+      if (!h) { if (pe.hasAttribute("data-aoa-pad")) { pe.style.paddingBottom = ""; pe.style.overflowY = ""; pe.removeAttribute("data-aoa-pad"); } continue; }
+      var pr = pe.getBoundingClientRect();
+      if (pr.height < 40) continue;
+      if (!pe.hasAttribute("data-aoa-pad")) pe.setAttribute("data-aoa-pad", "1");
+      var pcs = getComputedStyle(pe);
+      if (pe.scrollHeight > pe.clientHeight + 2 || pr.bottom > vh - h + 2) {
+        pe.style.setProperty("padding-bottom", (h + 10) + "px", "important");
+        if (pcs.overflowY === "hidden" || pcs.overflowY === "clip" || pcs.overflowY === "visible") pe.style.setProperty("overflow-y", "auto", "important");
+        // landscape side column: scale it down so every control is visible above the ticker (no hidden scroll on a TV)
+        if (pe.classList.contains("tv-side") && innerWidth > innerHeight && innerWidth >= 900) {
+          pe.style.zoom = "";
+          var avail = (vh - h) - pe.getBoundingClientRect().top;
+          var need = pe.scrollHeight;
+          if (need > avail + 2 && avail > 100) { var z = Math.max(0.6, (avail - 4) / need); pe.style.zoom = String(Math.floor(z * 100) / 100); }
+        }
+      }
+    }
+    var extra = 0;
+    lifted.forEach(function (x) { var r = x.el.getBoundingClientRect(); if (r.height && r.top > vh * 0.5) extra = Math.max(extra, vh - h - r.top); });
+    
+    var hint = document.getElementById("aoaHomeHint"); if (hint) hint.style.bottom = (h + extra + 12) + "px";
+    var hh = document.getElementById("aoaHomeHint"); if (hh && isTv()) hh.style.display = "none";
+    var vp2 = document.getElementById("aoaVenuesPlaying");
+    if (vp2 && GAME === "blackjack") { vp2.style.bottom = "auto"; vp2.style.right = "auto"; vp2.style.left = "50%"; vp2.style.transform = "translateX(-50%)"; vp2.style.top = "6px"; vp2.style.fontSize = "15px"; vp2.style.padding = "4px 10px"; }
+    var g = document.getElementById("aoaTickerGear"); if (g) { g.style.bottom = (h + 6) + "px"; g.style.left = "auto"; g.style.right = "6px"; }
+  }
+  setInterval(reserve, 800);
   function applyOff() { var off = flag(K_OFF); var b = document.getElementById("aoaTicker"); if (b) b.style.display = off ? "none" : ""; document.body.classList.toggle("aoaHasTicker", !off); }
   function render() {
     run.innerHTML = items.map(function (t) { return '<span class="tkItem">' + esc(t) + '</span><span class="tkSep">◆</span>'; }).join("");
@@ -137,20 +280,26 @@
     vp.hidden = false;
     vp.innerHTML = "<b>📍 VENUES PLAYING</b>" + keys.map(function (v) { return '<div><span class="vpV">' + esc(v) + ":</span> " + g[v].map(esc).join(", ") + "</div>"; }).join("");
   }
-  var SEL = "#players .badge > span, .banker-name, .seat .name, .pname, .wName, .seat .nm, .player .name, .pl-name, [data-player-name], .playerName, .p-name, .seatName, .seat-name";
+  var SEL = "#lobbyPlayers .pn, .seat-name, .player-name, .seat .name, #players .badge > span, .banker-name, .seat .name, .pname, .wName, .seat .nm, .player .name, .pl-name, [data-player-name], .playerName, .p-name, .seatName, .seat-name";
   function paintNames() {
     var els = document.querySelectorAll(SEL);
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       var base = el.getAttribute("data-aoa-base");
       var suffix = ((el.textContent || "").match(/\s×\d+.*$/) || [""])[0];
-      var cur = (el.textContent || "").replace(/\s*🤖\s*$/, "").replace(/\s×\d+.*$/, "").trim();
+      var cur;
+      if (el.querySelector(":scope > .aoaVn")) { cur = el.querySelector(".aoaNm").textContent + " " + el.querySelector(".aoaVn").textContent; }
+      else cur = (el.textContent || "").replace(/\s*🤖\s*$/, "").replace(/\s×\d+.*$/, "").trim();
       if (base == null || (cur.indexOf(" @ ") < 0 && cur !== base)) { base = cur; el.setAttribute("data-aoa-base", base); }
       if (!base) continue;
       var want = who(base);
       var bot = /🤖/.test(el.textContent || "");
       var txt = want + suffix + (bot ? " 🤖" : "");
-      if ((el.textContent || "").trim() !== txt && el.children.length === 0) el.textContent = txt;
+      if ((el.textContent || "").replace(/\s+/g, " ").trim() !== txt.replace(/\s+/g, " ").trim() && (el.children.length === 0 || el.querySelector(":scope > .aoaVn"))) {
+        var at = want.indexOf(" @ ");
+        if (at > 0) { el.textContent = ""; var a1 = document.createElement("span"); a1.className = "aoaNm"; a1.textContent = want.slice(0, at); var a2 = document.createElement("span"); a2.className = "aoaVn"; a2.textContent = "@ " + want.slice(at + 3); el.appendChild(a1); el.appendChild(a2); if (suffix || bot) el.appendChild(document.createTextNode(suffix + (bot ? " 🤖" : ""))); }
+        else el.textContent = txt;
+      }
     }
   }
   setInterval(function () { paintNames(); }, 1000);
