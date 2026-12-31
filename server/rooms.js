@@ -952,3 +952,15 @@ setInterval(() => {
     }
   }
 }, AOA_TABLE_BEAT_MS).unref();
+
+// PLAYERS & TRAFFIC (JS47): light anonymous room snapshot; counts only, no names or wallet ids.
+const pmSeen = new Map();
+export function aoaTrafficSnapshot() {
+  return [...rooms.values()].map((room) => {
+    const k = pmSeen.get(room.code) || { finished: 0, st: "" };
+    if (room.phase === "result" && k.st !== "result") k.finished++;
+    k.st = room.phase; pmSeen.set(room.code, k);
+    const humans = [...room.players.values()].filter((p) => !p.isBot && p.connected !== false).length;
+    return { code: room.code, players: humans, tvs: room.tvConnected ? 1 : 0, started: room.spinCount || 0, finished: Math.max(0, (room.spinCount || 0) - (room.phase === "spinning" ? 1 : 0)), state: room.phase };
+  });
+}

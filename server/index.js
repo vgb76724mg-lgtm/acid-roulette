@@ -1,10 +1,11 @@
 // Acid Roulette — Express + Socket.IO Server (FREE PLAY-MONEY ACID CHIPS ONLY)
 import express from "express";
+import { mountTraffic } from "./aoaTrafficRelay.js"; // anonymous Players & Traffic relay (JS47)
 import { createServer } from "node:http";
 import { Server } from "socket.io";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { attachSocketIO, roomCount } from "./rooms.js";
+import { attachSocketIO, roomCount, aoaTrafficSnapshot } from "./rooms.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, "../public");
@@ -49,6 +50,7 @@ const AOA_VCARD = [
   "END:VCARD",
   ""
 ].join("\r\n");
+mountTraffic(app, "roulette", aoaTrafficSnapshot); // anonymous Players & Traffic (JS47)
 app.get("/arcades-on-acid.vcf", (_req, res) => {
   res.setHeader("Content-Type", "text/vcard; charset=utf-8");
   res.setHeader("Content-Disposition", 'inline; filename="arcades-on-acid.vcf"');
