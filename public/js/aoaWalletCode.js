@@ -41,7 +41,7 @@
       if (m) c = JSON.parse(b64d(m[1]));
       else { var wn = window.name || ""; if (wn.indexOf("AOASW1:") === 0) c = JSON.parse(wn.slice(7)); } // same-tab moves carry it in window.name
       if (!c) return;
-      if (c && typeof c.k === "string" && /^[a-z0-9]{12,64}$/.test(c.k) && typeof c.p === "string") {
+      if (c && typeof c.k === "string" && /^[A-Za-z0-9-]{6,64}$/.test(c.k) && typeof c.p === "string") {
         var here = pid();
         var led = lsGet(LEDGER, null);
         var linked = !!(led && led.linked);
@@ -104,7 +104,7 @@
       .then(function (j) {
         claiming = false;
         if (!j || !j.ok) return j;
-        if (j.key) lsSet(KEY, j.key);
+        if (j.key) { var curK = myKey(); if (!curK || curK.toLowerCase().replace(/[^a-z0-9]/g, "") !== String(j.key).toLowerCase().replace(/[^a-z0-9]/g, "")) lsSet(KEY, j.key); } // keep the pretty BLUE-FROG-27 form
         if (j.code) lsSet(CODE, j.code);
         lastClaim = p + "|" + n + "|" + myKey();
         paintAll();
@@ -158,7 +158,7 @@
     var w = document.createElement("div"); w.id = "aoaRestore"; w.dataset.testid = "wallet-restore";
     w.innerHTML = '<div class="rc" role="dialog" aria-label="Played before?"><h3>Played before?</h3>' +
       '<label for="aoaRCode">Your code</label><input id="aoaRCode" data-testid="restore-code" autocomplete="off" autocapitalize="characters" placeholder="e.g. SAM-4821">' +
-      '<label for="aoaRKey">Your secret key</label><input id="aoaRKey" data-testid="restore-key" autocomplete="off" autocapitalize="off" placeholder="from your wallet">' +
+      '<label for="aoaRKey">Your secret key</label><input id="aoaRKey" data-testid="restore-key" autocomplete="off" placeholder="e.g. BLUE-FROG-27" autocapitalize="characters">' +
       '<div class="rmsg" id="aoaRMsg" role="alert"></div>' +
       '<button type="button" class="rgo" data-testid="restore-go">Find my chips</button>' +
       '<button type="button" class="rx" data-testid="restore-cancel">Cancel</button></div>';
@@ -177,21 +177,38 @@
     };
   }
 
+  function prettyKey(k) { k = String(k || ""); return /^[a-z]+-[a-z]+-[0-9]{2}$/i.test(k) ? k.toUpperCase() : k; }
+  // Opens the phone's own Messages app with the code and key filled in. Nothing is sent automatically.
+  function smsSelf() {
+    var body = "Arcades on Acid - my code: " + myCode() + (myKey() ? "  secret key: " + prettyKey(myKey()) : "");
+    var ios = /iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+    return "sms:" + (ios ? "&" : "?") + "body=" + encodeURIComponent(body);
+  }
   function codeHtml() {
     var c = myCode(), k = myKey();
     if (!c) return "";
-    return '<div id="aoaCodeBox" data-testid="wallet-code-box">Your code <b data-testid="wallet-code">' + esc(c) + '</b>' +
-      (k ? '<br><span style="opacity:.8">Secret key</span> <b data-testid="wallet-secret" style="font-size:13px">' + esc(k) + '</b>' : '') +
-      '<br><button type="button" class="aoaCodeLink" data-restore style="margin-top:4px">Played before? Enter your code</button></div>';
+    return '<div id="aoaCodeBox" data-testid="wallet-code-box">' + signinHtml("profile") +
+      '<div data-backup hidden></div></div>';
+  }
+  function backupHtml() {
+    var c = myCode(), k = myKey();
+    return '<div style="font-size:13px">Your code <b data-testid="wallet-code">' + esc(c) + '</b>' +
+      (k ? '<br>Secret key <b data-testid="wallet-secret">' + esc(prettyKey(k)) + '</b>' : '') +
+      '<div class="aoaKeepSafe" style="margin-top:4px"><span style="opacity:.85">📸 Screenshot this</span></div></div>';
   }
   function putBox(host, before) {
     if (!host) return;
     var old = host.querySelector("#aoaCodeBox");
     var html = codeHtml();
     if (!html) return;
-    if (old) { if (old.__h !== html) { var t = document.createElement("div"); t.innerHTML = html; var n = t.firstChild; n.__h = html; old.replaceWith(n); } return; }
+    if (old) { if (old.__h !== html) { var t = document.createElement("div"); t.innerHTML = html; var n = t.firstChild; n.__h = html; old.replaceWith(n); addRememberButtons(n); } else addRememberButtons(old); return; }
     var t2 = document.createElement("div"); t2.innerHTML = html; var n2 = t2.firstChild; n2.__h = html;
     if (before && before.parentNode === host) host.insertBefore(n2, before); else host.appendChild(n2);
+    addRememberButtons(n2);
+  }
+  function fillBackup() {
+    var slots = document.querySelectorAll(".aoaSignin [data-other-ways]");
+    for (var i = 0; i < slots.length; i++) if (!slots[i].firstChild && myCode()) { var t = document.createElement("div"); t.innerHTML = backupHtml(); slots[i].appendChild(t.firstChild); }
   }
   function paintAll() {
     if (isTv) return;
@@ -215,12 +232,16 @@
   // Gate: small plain link on the welcome card only.
   function gateLink() {
     var card = document.querySelector("#aoaWelcome .awwCard");
-    if (!card || card.querySelector("[data-restore]")) return;
-    var b = document.createElement("button"); b.type = "button"; b.className = "aoaCodeLink"; b.setAttribute("data-restore", "1");
-    b.dataset.testid = "gate-restore"; b.textContent = "Played before? Enter your code";
+    if (!card || card.querySelector(".aoaSignin")) return;
+    var t = document.createElement("div"); t.innerHTML = signinHtml("gate");
     var play = card.querySelector("#awwPlay");
-    if (play) play.after(b); else card.appendChild(b);
+    if (play) play.after(t.firstChild); else card.appendChild(t.firstChild);
+    checkSms().then(function (on) {
+      var btn = card.querySelector("[data-signin-go]");
+      if (btn && !on) btn.textContent = "Text me a code";
+    });
   }
+
 
   // Other gates: when a name is typed and saved in a game's own name box, claim quietly.
   document.addEventListener("change", function (e) {
@@ -247,7 +268,7 @@
     box.style.cssText = "margin-top:8px;padding:8px;border:1px dashed #ffd23f;border-radius:8px;font-size:12px;text-align:left;color:#fff";
     box.innerHTML = '<b>🔒 Owner · permanent wallets</b><div data-testid="wallet-store-status">Checking store…</div>' +
       '<div style="display:flex;gap:6px;margin-top:6px"><input id="aoaOwnerPin" type="password" inputmode="numeric" placeholder="PIN" style="width:64px"><input id="aoaOwnerCode" placeholder="Code e.g. SAM-4821" style="flex:1;min-width:0"></div>' +
-      '<div style="display:flex;gap:6px;margin-top:6px"><button type="button" id="aoaOwnerLook">Look up</button><button type="button" id="aoaOwnerRestore">New secret key</button></div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px"><button type="button" id="aoaOwnerLook">Look up</button><button type="button" id="aoaOwnerRestore">New secret key</button><button type="button" id="aoaOwnerLinkOff">Switch off link</button></div>' +
       '<div id="aoaOwnerOut" data-testid="wallet-owner-out" style="margin-top:6px;word-break:break-all"></div>';
     drawer.appendChild(box);
     var out = box.querySelector("#aoaOwnerOut");
@@ -268,14 +289,305 @@
         (key ? "<br>New secret key for the player: <b data-testid=wallet-owner-newkey>" + esc(key) + "</b>" : "");
     }
     box.querySelector("#aoaOwnerLook").onclick = function () { ownerPost("/api/aoa-wallet-owner/lookup", { code: box.querySelector("#aoaOwnerCode").value }, pin()).then(function (j) { show(j); }); };
+    box.querySelector("#aoaOwnerLinkOff").onclick = function () { ownerPost("/api/aoa-wallet-owner/remember-off", { code: box.querySelector("#aoaOwnerCode").value }, pin()).then(function (j) { if (j && j.ok) { out.textContent = j.wallet.code + ": personal link switched off. Their phone gets a new link next time."; } else show(j); }); };
     box.querySelector("#aoaOwnerRestore").onclick = function () { ownerPost("/api/aoa-wallet-owner/restore", { code: box.querySelector("#aoaOwnerCode").value }, pin()).then(function (j) { show(j, j && j.key); }); };
     status();
   }
+
+  // Hub profile: the welcome card saves the name in aoa_wallet_profile_v1, but the Hub's own player block reads
+  // aoa_acid_wallet_v1 (guest.saved). Copy the saved name across so it stops saying "Walk-in Guest", and make sure
+  // the token count shows the shared chips.
+  function syncHubProfile() {
+    if (!isHub || isTv) return;
+    try {
+      if (window.AcidWallet && window.AcidWallet.isOwner && window.AcidWallet.isOwner()) return;
+      var n = name();
+      if (!n) return;
+      var a = lsGet("aoa_acid_wallet_v1", null);
+      if (!a || typeof a !== "object") a = { v: 1, guest: { name: "", balance: 0, saved: false } };
+      a.guest = a.guest || { name: "", balance: 0, saved: false };
+      var chips = window.__aoaSharedWallet && window.__aoaSharedWallet.snapshot ? window.__aoaSharedWallet.snapshot().chips : null;
+      var changed = false;
+      if (!a.guest.saved || !a.guest.name) { a.guest.name = n; a.guest.saved = true; changed = true; }
+      if (typeof chips === "number" && Math.round(Number(a.guest.balance) || 0) !== chips) { a.guest.balance = chips; changed = true; }
+      if (changed) {
+        lsSet("aoa_acid_wallet_v1", a);
+        var nm = document.querySelector('[data-testid="aw-name"]');
+        if (nm && /Walk-in Guest/.test(nm.textContent)) { nm.textContent = a.guest.name; var sub = document.querySelector(".aw-guest-sub"); if (sub) sub.textContent = "Saved on this phone"; }
+        var bal = document.querySelector('[data-testid="aw-balance"]');
+        if (bal && typeof chips === "number") bal.textContent = Math.round(chips).toLocaleString("en-GB");
+      }
+    } catch (e) {}
+  }
+
+  // ---------- personal "remember me" link (main way back in; code + key stay as a backup) ----------
+  var TOK = "aoa_remember_token_v1", WARN = "aoa_remember_warned_v1", OFFER = "aoa_remember_offered_v1";
+  var myToken = "";
+  function linkFor(t) { return HUB + "/#aoarm=" + t; }
+  function getToken() {
+    if (myToken) return Promise.resolve(myToken);
+    var saved = lsGet(TOK, "");
+    var p = pid();
+    if (!p || !myKey()) return Promise.resolve(saved || "");
+    return nativeFetch.call(window, HUB + "/api/aoa-remember/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pid: p, key: myKey() }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.ok && j.token) { myToken = j.token; lsSet(TOK, myToken); return myToken; } return saved || ""; })
+      .catch(function () { return saved || ""; });
+  }
+  function readRememberToken() {
+    var m = (location.hash || "").match(/[#&]aoarm=([A-Za-z0-9_-]{20,64})/);
+    if (!m) return "";
+    try { history.replaceState(history.state, "", location.pathname + location.search + location.hash.replace(/[#&]aoarm=[^&]*/, "").replace(/^&/, "#")); } catch (e) {}
+    return m[1];
+  }
+  function readWalletSafe() { var w = lsGet("aoa_wallet_mock_v1", null); return w && typeof w === "object" ? w : null; }
+  function openRemember(token) {
+    var led = lsGet(LEDGER, null);
+    var body = { token: token, fromPid: pid() || undefined, fromKey: myKey() || undefined };
+    if (led && led.pid === pid()) body.ledger = { p: led.pid, e: led.e, li: led.li, fr: led.fr, fx: led.fx || 0 };
+    return nativeFetch.call(window, HUB + "/api/aoa-remember/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return null; }); })
+      .then(function (j) {
+        if (!j || !j.ok || !j.pid) return false;
+        var same = pid() === j.pid;
+        lsSet(PID_KEY, j.pid); lsSet(KEY, j.key); if (j.code) lsSet(CODE, j.code); lsSet(TOK, token);
+        if (!same) {
+          // Keep this site's own changes: fold the old ledger into the remembered one, and mark this site's wallet as
+          // already counted so its earlier changes are not recorded a second time.
+          var oldLed = lsGet(LEDGER, null) || {};
+          var nl = { v: 1, pid: j.pid, linked: true, e: {}, sh: {}, sd: {}, li: {}, ls: {}, lsd: {}, fr: {}, fx: 0, seq: oldLed.seq || 0 };
+          [oldLed, j.ledger || {}].forEach(function (src) {
+            var k;
+            if (src.e) for (k in src.e) if (!nl.e[k]) nl.e[k] = src.e[k];
+            if (src.li) for (k in src.li) if (!nl.li[k]) nl.li[k] = src.li[k];
+            if (src.fr) for (k in src.fr) if (!(nl.fr[k] >= src.fr[k])) nl.fr[k] = src.fr[k];
+            if (typeof src.fx === "number" && src.fx > nl.fx) nl.fx = src.fx;
+          });
+          var W = readWalletSafe();
+          if (oldLed.sd) nl.sd = oldLed.sd;
+          if (oldLed.lsd) nl.lsd = oldLed.lsd;
+          if (oldLed.sh) nl.sh = oldLed.sh;
+          if (oldLed.ls) nl.ls = oldLed.ls;
+          lsSet(LEDGER, nl);
+        }
+        var nm = j.name || "";
+        if (nm) {
+          var pr = Object.assign({}, lsGet(PROFILE_KEY, {}) || {}, { v: 1, playerName: String(nm).slice(0, 16), setupSeen: true, updatedAt: Date.now() });
+          lsSet(PROFILE_KEY, pr);
+          try { localStorage.setItem("aoa_welcome_done_v1", "1"); } catch (e) {}
+        }
+        return true;
+      }).catch(function () { return false; });
+  }
+  function smsHref(body) {
+    var ios = /iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+    var num = myPhone().replace(/[^0-9+]/g, "");
+    return "sms:" + num + (ios ? "&" : "?") + "body=" + encodeURIComponent(body);
+  }
+  function copyText(text, btn) {
+    var done = function () { var old = btn.textContent; btn.textContent = "Copied!"; setTimeout(function () { btn.textContent = old; }, 1800); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, function () {});
+    else done();
+  }
+  var pendingToken = readRememberToken();
+
+  function rememberButtonsHtml() {
+    return '<div class="aoaRemember" data-testid="remember-box" style="margin-top:8px;text-align:center">' +
+      '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">' +
+      '<a class="aoaTxtSelf" data-remember-txt data-testid="remember-txt" href="sms:" style="display:inline-flex;align-items:center;min-height:40px;padding:4px 12px;border-radius:10px;border:2px solid #ffd23f;background:#ffd23f;color:#3a2208;font-weight:900;text-decoration:none">📲 Txt me my link</a>' +
+      '<button type="button" data-remember-copy data-testid="remember-copy" style="min-height:40px;padding:4px 12px;border-radius:10px;border:2px solid rgba(255,210,63,.7);background:transparent;color:#ffd23f;font-weight:800">Copy my link</button>' +
+      '</div>' +
+      '<a data-remember-card data-testid="remember-card" href="#" style="display:inline-block;margin-top:6px;color:#d8feff;font-weight:700;font-size:13px">📇 Save my link to Contacts</a>' +
+      '<div style="font-size:12px;opacity:.8;margin-top:4px">Your link signs you back in on any phone or game. This link is yours, don\'t share it (it carries your chips).</div>' +
+      '</div>';
+  }
+  function addRememberButtons(box) {
+    if (!box || box.querySelector(".aoaRemember")) return;
+    var t = document.createElement("div"); t.innerHTML = rememberButtonsHtml();
+    var node = t.firstChild;
+    var anchor = box.querySelector(".aoaKeepSafe");
+    if (anchor) anchor.after(node); else box.appendChild(node);
+    addPhoneRow(box);
+  }
+  document.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target.closest("[data-remember-txt],[data-remember-copy],[data-remember-card]") : null;
+    if (!t) return;
+    if (t.hasAttribute("data-remember-txt")) {
+      // set href synchronously if we already have the token; otherwise fetch then open Messages
+      var tok = myToken || lsGet(TOK, "");
+      if (tok) { t.setAttribute("href", smsHref("My Arcades on Acid link (just for me): " + linkFor(tok))); return; }
+      e.preventDefault();
+      getToken().then(function (k) { if (k) { t.setAttribute("href", smsHref("My Arcades on Acid link (just for me): " + linkFor(k))); location.href = t.getAttribute("href"); } });
+      return;
+    }
+    e.preventDefault();
+    if (t.hasAttribute("data-remember-copy")) getToken().then(function (k) { if (k) copyText(linkFor(k), t); });
+    if (t.hasAttribute("data-remember-card")) getToken().then(function (k) { if (k) location.href = HUB + "/my-card/" + encodeURIComponent(k) + ".vcf"; });
+  }, true);
+  document.addEventListener("pointerdown", function (e) {
+    var t = e.target && e.target.closest ? e.target.closest("[data-remember-txt]") : null;
+    var tok = myToken || lsGet(TOK, "");
+    if (t && tok) t.setAttribute("href", smsHref("My Arcades on Acid link (just for me): " + linkFor(tok)));
+  }, true);
+
+  // Brief offer after the first time a name is entered.
+  function offerRemember() { return; // simple gate sign-in replaces the offer sheet
+    if (isTv || document.getElementById("aoaRememberOffer")) return;
+    try { if (localStorage.getItem(OFFER) === "1") return; localStorage.setItem(OFFER, "1"); } catch (e) {}
+    css();
+    var d = document.createElement("div"); d.id = "aoaRememberOffer"; d.dataset.testid = "remember-offer";
+    d.style.cssText = "position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:99980;width:min(360px,calc(100% - 24px));box-sizing:border-box;padding:12px;border-radius:16px;background:rgba(18,12,44,.96);border:2px solid #ffd23f;color:#fff;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;text-align:center;box-shadow:0 8px 24px #000a";
+    d.innerHTML = '<div style="font-weight:900;margin-bottom:6px">Remember me on any phone</div>' + rememberButtonsHtml() +
+      '<button type="button" data-offer-close style="margin-top:6px;background:none;border:0;color:#fff;opacity:.8;text-decoration:underline;min-height:36px">Not now</button>';
+    document.body.appendChild(d);
+    addPhoneRow(d);
+    d.querySelector("[data-offer-close]").onclick = function () { d.remove(); };
+    getToken();
+    setTimeout(function () { if (d.parentNode) d.remove(); }, 25000);
+  }
+
+
+  // ---------- optional mobile number: only used to text this player their own link ----------
+  var PHONE = "aoa_remember_phone_v1";
+  function myPhone() { var v = lsGet(PHONE, ""); return typeof v === "string" ? v : ""; }
+  function phoneHtml() {
+    var ph = myPhone();
+    return '<div class="aoaPhoneRow" data-testid="remember-phone-row" style="margin-top:8px">' +
+      '<label style="display:block;font-size:12px;opacity:.85;margin-bottom:3px">Your mobile (to text yourself your link) <span style="opacity:.7">optional</span></label>' +
+      '<div style="display:flex;gap:6px;justify-content:center"><input type="tel" inputmode="tel" autocomplete="tel" data-phone-in data-testid="remember-phone" placeholder="07…" value="' + esc(ph) + '" style="flex:1;min-width:0;max-width:200px;min-height:40px;border-radius:10px;border:2px solid #18c3b8;padding:4px 10px;font-size:16px;font-weight:700">' +
+      (ph ? '<button type="button" data-phone-del data-testid="remember-phone-del" style="min-height:40px;border-radius:10px;border:2px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-weight:700">Delete</button>' : '') +
+      '</div>' +
+      '<div style="font-size:11px;opacity:.7;margin-top:3px">Only used to text you your own link. Never shown to anyone else.</div></div>';
+  }
+  function savePhone(v) {
+    v = String(v || "").trim();
+    if (!v) return;
+    lsSet(PHONE, v);
+    nativeFetch.call(window, HUB + "/api/aoa-remember/phone", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pid: pid(), key: myKey(), phone: v }) }).catch(function () {});
+  }
+  document.addEventListener("change", function (e) {
+    var t = e.target;
+    if (t && t.matches && t.matches("[data-phone-in]")) { savePhone(t.value); paintAll(); }
+  }, true);
+  document.addEventListener("click", function (e) {
+    var d = e.target && e.target.closest ? e.target.closest("[data-phone-del]") : null;
+    if (!d) return;
+    e.preventDefault();
+    try { localStorage.removeItem(PHONE); } catch (x) {}
+    nativeFetch.call(window, HUB + "/api/aoa-remember/phone", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pid: pid(), key: myKey(), delete: true }) }).catch(function () {});
+    document.querySelectorAll(".aoaPhoneRow").forEach(function (n) { n.remove(); });
+    paintAll();
+  }, true);
+  function addPhoneRow(box) {
+    var rb = box && box.querySelector(".aoaRemember");
+    if (!rb || rb.querySelector(".aoaPhoneRow")) return;
+    var t = document.createElement("div"); t.innerHTML = phoneHtml();
+    rb.insertBefore(t.firstChild, rb.firstChild);
+  }
+
+
+  // ---------- simple phone sign-in (main flow) ----------
+  var autoSms = null;
+  function checkSms() {
+    if (autoSms !== null) return Promise.resolve(autoSms);
+    return nativeFetch.call(window, HUB + "/api/aoa-remember/sms-status").then(function (r) { return r.json(); }).then(function (j) { autoSms = !!(j && j.autoSms); return autoSms; }).catch(function () { autoSms = false; return false; });
+  }
+  function signinHtml(where) {
+    return '<div class="aoaSignin" data-testid="signin-' + where + '" style="margin-top:10px;text-align:center">' +
+      '<label style="display:block;font-size:13px;font-weight:800;margin-bottom:4px;text-align:left">Mobile number <span style="opacity:.7;font-weight:600">optional</span></label>' +
+      '<input type="tel" inputmode="tel" autocomplete="tel" data-signin-phone data-testid="signin-phone" placeholder="07…" style="width:100%;box-sizing:border-box;min-height:46px;border-radius:12px;border:2px solid #18c3b8;padding:6px 12px;font-size:18px;font-weight:700">' +
+      '<button type="button" data-signin-go data-testid="signin-go" style="width:100%;min-height:46px;margin-top:6px;border-radius:12px;border:2px solid #ffd23f;background:#1b1240;color:#ffd23f;font-weight:900;font-size:16px">Text me a code</button>' +
+      '<div data-signin-step2 style="display:none;margin-top:8px">' +
+      '<a data-signin-sms data-testid="signin-sms" href="sms:" style="display:none;align-items:center;justify-content:center;min-height:46px;border-radius:12px;background:#ffd23f;color:#3a2208;font-weight:900;text-decoration:none;margin-bottom:6px">📲 Send yourself this text</a>' +
+      '<input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" data-signin-code data-testid="signin-code" placeholder="6-digit code" style="width:100%;box-sizing:border-box;min-height:46px;border-radius:12px;border:2px solid #18c3b8;padding:6px 12px;font-size:20px;font-weight:800;text-align:center;letter-spacing:.2em">' +
+      '<button type="button" data-signin-verify data-testid="signin-verify" style="width:100%;min-height:44px;margin-top:6px;border-radius:12px;border:2px solid #ffd23f;background:#ffd23f;color:#3a2208;font-weight:900;font-size:16px">Sign in</button>' +
+      '</div>' +
+      '<div data-signin-msg data-testid="signin-msg" style="min-height:1.2em;font-size:13px;font-weight:700;margin-top:4px"></div>' +
+      '<details style="margin-top:4px;text-align:center"><summary style="cursor:pointer;font-size:13px;opacity:.85;min-height:32px">Other ways to sign in</summary>' +
+      '<div data-other-ways></div>' +
+      '<button type="button" class="aoaCodeLink" data-restore data-testid="other-restore" style="margin-top:2px">Enter your code and secret key</button>' +
+      '</details></div>';
+  }
+  function applySignedIn(j) {
+    var same = pid() === j.pid;
+    var oldLed = lsGet(LEDGER, null) || {};
+    lsSet(PID_KEY, j.pid); lsSet(KEY, j.key); if (j.code) lsSet(CODE, j.code); if (j.token) lsSet(TOK, j.token);
+    if (!same) {
+      var nl = { v: 1, pid: j.pid, linked: true, e: {}, sh: {}, sd: {}, li: {}, ls: {}, lsd: {}, fr: {}, fx: 0, seq: oldLed.seq || 0 };
+      [oldLed, j.ledger || {}].forEach(function (src) {
+        var k;
+        if (src.e) for (k in src.e) if (!nl.e[k]) nl.e[k] = src.e[k];
+        if (src.li) for (k in src.li) if (!nl.li[k]) nl.li[k] = src.li[k];
+        if (src.fr) for (k in src.fr) if (!(nl.fr[k] >= src.fr[k])) nl.fr[k] = src.fr[k];
+      });
+      if (oldLed.sd) nl.sd = oldLed.sd;
+      if (oldLed.sh) nl.sh = oldLed.sh;
+      if (oldLed.lsd) nl.lsd = oldLed.lsd;
+      if (oldLed.ls) nl.ls = oldLed.ls;
+      lsSet(LEDGER, nl);
+    }
+    if (j.name) {
+      lsSet(PROFILE_KEY, Object.assign({}, lsGet(PROFILE_KEY, {}) || {}, { v: 1, playerName: String(j.name).slice(0, 16), setupSeen: true, updatedAt: Date.now() }));
+      try { localStorage.setItem("aoa_welcome_done_v1", "1"); } catch (e) {}
+    }
+  }
+  document.addEventListener("click", function (e) {
+    var go = e.target && e.target.closest ? e.target.closest("[data-signin-go]") : null;
+    var vf = e.target && e.target.closest ? e.target.closest("[data-signin-verify]") : null;
+    if (!go && !vf) return;
+    e.preventDefault();
+    var box = (go || vf).closest(".aoaSignin");
+    var msg = box.querySelector("[data-signin-msg]");
+    var phone = box.querySelector("[data-signin-phone]").value.trim();
+    if (go) {
+      if (!phone) { msg.textContent = "Pop in your mobile number"; return; }
+      lsSet(PHONE, phone);
+      msg.textContent = "One moment…";
+      checkSms().then(function () {
+        return nativeFetch.call(window, HUB + "/api/aoa-signin/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: phone, pid: pid(), key: myKey() }) });
+      }).then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); }).then(function (x) {
+        var j = x.j || {};
+        if (x.s === 429) { msg.textContent = "Too many tries. Try again in a bit."; return; }
+        if (!j.ok) { msg.textContent = "Check the number and try again."; return; }
+        var step = box.querySelector("[data-signin-step2]");
+        step.style.display = "block";
+        var sms = box.querySelector("[data-signin-sms]");
+        if (j.auto && j.sent) { msg.textContent = "Code sent. Enter it below."; sms.style.display = "none"; }
+        else if (j.self && j.link) {
+          var ios = /iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+          var num = phone.replace(/[^0-9+]/g, "");
+          sms.setAttribute("href", "sms:" + num + (ios ? "&" : "?") + "body=" + encodeURIComponent("Your Arcades on Acid code: " + j.code + "  Or tap: " + j.link));
+          sms.style.display = "flex";
+          msg.textContent = "Send the text, then tap the link or enter the code.";
+        } else {
+          sms.style.display = "none";
+          msg.textContent = "Open the link you texted yourself, or use Other ways to sign in.";
+        }
+      }).catch(function () { msg.textContent = "Can't reach the arcade just now."; });
+    }
+    if (vf) {
+      var code = box.querySelector("[data-signin-code]").value;
+      nativeFetch.call(window, HUB + "/api/aoa-signin/verify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: phone, code: code, fromPid: pid(), fromKey: myKey() }) })
+        .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); })
+        .then(function (x) {
+          if (x.j && x.j.ok && x.j.pid) { msg.textContent = "You're in!"; applySignedIn(x.j); setTimeout(function () { location.reload(); }, 500); }
+          else msg.textContent = x.s === 429 ? "Too many tries. Try again in a bit." : "That code didn't work. Try again.";
+        }).catch(function () { msg.textContent = "Can't reach the arcade just now."; });
+    }
+  }, true);
+
   function boot() {
+    if (pendingToken) {
+      openRemember(pendingToken).then(function (ok) {
+        if (ok) { try { sessionStorage.setItem("aoa_remember_opened_v1", "1"); } catch (e) {} location.reload(); }
+        else { claim(true); }
+      });
+      return;
+    }
     claim(true);
-    setInterval(function () { claim(false); paintAll(); ownerPanel(); }, 1500);
+    setInterval(function () { claim(false); paintAll(); fillBackup(); ownerPanel(); syncHubProfile(); }, 1500);
     if (window.MutationObserver) new MutationObserver(function () { gateLink(); }).observe(document.documentElement, { childList: true, subtree: true });
-    window.addEventListener("aoa-welcome-done", function () { setTimeout(function () { claim(true); }, 50); });
+    window.addEventListener("aoa-welcome-done", function () { setTimeout(function () { claim(true).then(function () { setTimeout(offerRemember, 800); }); }, 50); });
     window.addEventListener("aoa-profile-change", function () { setTimeout(function () { claim(true); }, 50); });
   }
   window.__aoaWalletCode = { claim: claim, restore: restore, code: myCode, key: myKey, openRestore: openRestore };
