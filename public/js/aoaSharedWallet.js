@@ -256,6 +256,7 @@
     }
     if (diff) {
       writeWallet(S);
+      saveLedger();
       mirrorHub(target.chips + heldChips);
       try { window.dispatchEvent(new CustomEvent("aoa-shared-wallet", { detail: snapshot() })); } catch (e) {}
       try { window.dispatchEvent(new CustomEvent("aoa-profile-change")); } catch (e) {}
@@ -263,8 +264,104 @@
     return diff;
   }
 
+  // ---------- Owner wallet plays like the shared wallet (1 Jan 2027, JS47) ----------
+  function ownerPlayMode() {
+    var mode = { on: false, at: 0, key: "" };
+    if (!L || !L.e) return mode;
+    for (var k in L.e) {
+      if (k.indexOf("op1-") !== 0) continue;
+      var a = k.split("-"), at = Number(a[1]);
+      if (at > mode.at || (at === mode.at && k > mode.key)) mode = { on: a[2] === "on", at: at, key: k };
+    }
+    return mode;
+  }
+  function localOwner() {
+    var aw = lsGet(AKEY, null);
+    return !!(aw && aw.ownerRecognised && !aw.guestPreview);
+  }
+  var tvWalletPage = /^\/tv(\/|$)/.test(location.pathname);
+  function preparePlayWallet() {
+    // A missing phone wallet is rebuilt from the shared ledger without counting as a loss or a gain.
+    if (!readWallet() && !tvWalletPage) {
+      var fresh = { chips: sharedValue("chips") };
+      // If this is the first observation on this site, start from the default and let apply() reconcile it.
+      if (!L.sd.chips) fresh.chips = FIELDS.chips;
+      lsSet(WKEY, fresh);
+    }
+  }
+  var ownerRelayReady = false;
+  function ownerPending() {
+    var aw = lsGet(AKEY, null), mirror = lsGet("aoa_owner_play_mirror_v1", null);
+    return !!(isHub && L && ownerPlayMode().on && aw && aw.ownerRecognised && !aw.guestPreview &&
+      mirror && mirror.pid === L.pid && typeof aw.ownerBalance === "number" && aw.ownerBalance !== mirror.balance);
+  }
+  function flushOwnerAdjustment() {
+    L = loadLedger();
+    if (!ownerPending()) return;
+    var aw = lsGet(AKEY, null), mirror = lsGet("aoa_owner_play_mirror_v1", null);
+    var delta = Math.round(aw.ownerBalance - mirror.balance);
+    if (delta) L.e[newId()] = { f: "chips", d: delta };
+    lsSet("aoa_owner_play_mirror_v1", { pid: L.pid, balance: aw.ownerBalance });
+    saveLedger();
+  }
+  function mirrorOwnerPlay() {
+    if (!L) return;
+    if (!ownerPlayMode().on) {
+      if (lsGet("aoa_owner_play_mirror_v1", null)) {
+        try { localStorage.removeItem("aoa_owner_play_mirror_v1"); } catch (e) {}
+      }
+      return;
+    }
+    if (!ownerRelayReady && ownerCfg().relay) return;
+    var aw = lsGet(AKEY, null);
+    if (!aw || !aw.ownerRecognised || aw.guestPreview) return;
+    var total = walletTotal();
+    if (ownerPending()) return;
+    var mirror = lsGet("aoa_owner_play_mirror_v1", null);
+    if (!mirror || mirror.pid !== L.pid || mirror.balance !== total)
+      lsSet("aoa_owner_play_mirror_v1", { pid: L.pid, balance: total });
+    if (aw.ownerBalance !== total) {
+      aw.ownerBalance = total;
+      lsSet(AKEY, aw);
+      try { window.dispatchEvent(new Event("aoa-owner-display-change")); } catch (e) {}
+    }
+    var synced = lsGet("aoa_owner_display_sync_v1", null);
+    if (!synced || synced.pid !== L.pid || !synced.owner)
+      lsSet("aoa_owner_display_sync_v1", { pid: L.pid, owner: true, balance: total });
+  }
+  function receiveRelay(j) {
+    if (!j || !L) return;
+    if (typeof j.held === "number") {
+      heldChips = Math.max(0, Math.round(Number(j.held) || 0));
+      ownerRelayReady = true;
+    } else if (j.ok) ownerRelayReady = true;
+    if (j.ledger) {
+      L = loadLedger();
+      mergeLedger(j.ledger);
+      observe();
+      // Wallet events can synchronously run another tick; persist merged entries first.
+      saveLedger();
+      apply();
+      saveLedger();
+    }
+    mirrorOwnerPlay();
+    paint(); paintPanel();
+  }
+
+  var lastRefillRequest = 0;
+  function requestGuestRefill() {
+    if (tvWalletPage || localOwner() || ownerPlayMode().on || !L) return;
+    if (walletTotal() > 0) return;
+    var now = Date.now();
+    if (now - lastRefillRequest < 3000) return;
+    lastRefillRequest = now;
+    refillRequested = true;
+  }
+  var refillRequested = false;
+
   // Hub header Acid Wallet (guest view) shows the same shared chips.
   function mirrorHub(chips) {
+    mirrorOwnerPlay();
     if (!isHub) return;
     try {
       var a = lsGet(AKEY, null);
@@ -342,9 +439,12 @@
   function push() {
     if (!ownerCfg().relay || pushing || !window.fetch) return Promise.resolve();
     pushing = true;
-    return fetch(relayUrl(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(packForCarry()), keepalive: true })
+    var payload = packForCarry();
+    if (refillRequested) { payload.refill = true; refillRequested = false; }
+    lastPush = JSON.stringify([L.e, L.li, L.fr]);
+    return fetch(relayUrl(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), keepalive: true })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) { relayOk = !!j; if (j && j.ledger && mergeLedger(j.ledger)) { apply(); paint(); } if (j && typeof j.held === "number") noteHeld(j.held); if (j && j.ledger && typeof j.ledger.m === "string" && L && L.m !== j.ledger.m) { L.m = j.ledger.m; lsSet(MEMBER_KEY, L.m); saveLedger(); paintPanel(); } saveLedger(); stashName(); })
+      .then(function (j) { relayOk = !!j; if (j) receiveRelay(j); if (j && j.ledger && typeof j.ledger.m === "string" && L && L.m !== j.ledger.m) { L.m = j.ledger.m; lsSet(MEMBER_KEY, L.m); saveLedger(); paintPanel(); } saveLedger(); stashName(); })
       .catch(function () { relayOk = false; })
       .then(function () { pushing = false; });
   }
@@ -352,7 +452,7 @@
     if (!ownerCfg().relay || !window.fetch || document.visibilityState === "hidden") return;
     fetch(relayUrl(), { method: "GET", cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) { relayOk = !!j; if (j && j.ledger && mergeLedger(j.ledger)) { apply(); saveLedger(); paint(); } if (j && typeof j.held === "number") noteHeld(j.held); if (j && j.ledger && typeof j.ledger.m === "string" && L && L.m !== j.ledger.m) { L.m = j.ledger.m; lsSet(MEMBER_KEY, L.m); saveLedger(); paintPanel(); } })
+      .then(function (j) { relayOk = !!j; if (j) receiveRelay(j); if (j && j.ledger && typeof j.ledger.m === "string" && L && L.m !== j.ledger.m) { L.m = j.ledger.m; lsSet(MEMBER_KEY, L.m); saveLedger(); paintPanel(); } })
       .catch(function () { relayOk = false; });
   }
 
@@ -366,15 +466,20 @@
   function tick() {
     if (!ownerCfg().enabled) return;
     L = loadLedger();
+    preparePlayWallet();
+    flushOwnerAdjustment();
     observe();
     dedupeFriend();
+    saveLedger();
     apply();
     saveLedger();
     stashName();
     paint();
     placeGameCards(); paintPanel();
+    mirrorOwnerPlay();
+    requestGuestRefill();
     var sig = JSON.stringify([L.e, L.li, L.fr]);
-    if (sig !== lastPush) { lastPush = sig; push(); }
+    if ((sig !== lastPush || refillRequested) && !pushing) push();
   }
 
 
@@ -591,7 +696,13 @@
     window.addEventListener("aoa-friend-reward", function () { setTimeout(tick, 0); });
     if (window.MutationObserver && isHub) new MutationObserver(function () { paint(); }).observe(document.body, { childList: true, subtree: true });
   }
-  window.__aoaSharedWallet = { snapshot: snapshot, ledger: function () { return L; }, tick: tick, site: SITE, ownerPin: OWNER_PIN, held: function () { return heldChips; }, available: function () { return sharedValue("chips"); } };
+  window.__aoaSharedWallet = {
+    refresh: function () { pull(); },
+    ready: function () { return ownerRelayReady; },
+    flushOwnerAdjustment: flushOwnerAdjustment,
+    ownerAdjustmentPending: ownerPending,
+    receive: function (id, j) { if (L && L.pid === id) receiveRelay(j); },
+    ownerPlaying: function () { return ownerPlayMode().on; }, snapshot: snapshot, ledger: function () { return L; }, tick: tick, site: SITE, ownerPin: OWNER_PIN, held: function () { return heldChips; }, available: function () { return sharedValue("chips"); } };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 
 // ===== AOA TABLE WALLET client layer (OLL-549, 27 Dec 2026, JS47) =====
@@ -628,7 +739,23 @@
     }
     return v;
   }
-  function ids() { return { aoaPid: pid(), aoaSid: sid() }; }
+  function ids() {
+    try { SW.tick(); } catch (e) {}
+    var out = { aoaPid: pid(), aoaSid: sid() };
+    try {
+      var aw = JSON.parse(localStorage.getItem("aoa_acid_wallet_v1") || "null");
+      if (aw && aw.ownerRecognised && !aw.guestPreview) {
+        out.aoaOwnerPlay = { balance: typeof aw.ownerBalance === "number" ? aw.ownerBalance : 200000, carried: true };
+      }
+      var led = SW.ledger();
+      if (led && led.e) {
+        var e = {};
+        for (var k in led.e) if (led.e[k] && led.e[k].f === "chips") e[k] = led.e[k];
+        if (JSON.stringify(e).length < 100000) out.aoaCarry = { e: e };
+      }
+    } catch (err) {}
+    return out;
+  }
 
   if (PANEL_GAMES[SW.site]) {
     sid();
@@ -639,7 +766,7 @@
         try {
           if (typeof data === "string" && data.indexOf('"hello"') >= 0 && /\/ws\/(pontoon|poker)/.test(this.url || "")) {
             var m = JSON.parse(data);
-            if (m && m.t === "hello") { var i = ids(); m.aoaPid = i.aoaPid; m.aoaSid = i.aoaSid; data = JSON.stringify(m); }
+            if (m && m.t === "hello") { var i = ids(); Object.assign(m, i); data = JSON.stringify(m); }
           }
         } catch (e) {}
         return origSend.call(this, data);
@@ -655,7 +782,7 @@
             var origEmit = sock.emit;
             sock.emit = function (ev, payload) {
               if ((ev === "room:create" || ev === "room:join") && payload && typeof payload === "object") {
-                var i = ids(); payload.aoaPid = i.aoaPid; payload.aoaSid = i.aoaSid;
+                var i = ids(); Object.assign(payload, i);
               }
               return origEmit.apply(this, arguments);
             };
@@ -671,8 +798,104 @@
 
   // Held chips (on open tables) reported by the Hub relay.
   SW.setHeld = function (h) { h = Math.max(0, Math.round(Number(h) || 0)); if (h !== held) { held = h; SW.repaint && SW.repaint(); } };
-  SW.held = function () { return held; };
   SW.tableWallet = true;
 })();
 })();
 
+// Soft, temporary wallet messages across the Hub and games (JS47).
+(function () {
+  function read(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } }
+  function activeTotal() {
+    try {
+      var sw = window.__aoaSharedWallet;
+      var aw = read("aoa_acid_wallet_v1");
+      if (sw && sw.ownerPlaying && sw.ownerPlaying() && sw.ready()) return Number(sw.snapshot().chips) || 0;
+      if (aw && aw.ownerRecognised && !aw.guestPreview) return Number(aw.ownerBalance) || 0;
+      if (sw) return Number(sw.snapshot().chips) || 0;
+    } catch (e) {}
+    return 0;
+  }
+  var re = /no chips left|not enough.{0,24}(chips|tokens)|out of chips|no chips in your wallet|you.?re out of chips/i;
+  var soft = new WeakMap();
+  var nudgeTimer = null, lastNudge = 0;
+  function nudge() {
+    if (Date.now() - lastNudge < 10000) return;
+    lastNudge = Date.now();
+    var n = document.getElementById("aoaSoftWalletNudge");
+    if (!n) {
+      n = document.createElement("div"); n.id = "aoaSoftWalletNudge";
+      n.setAttribute("aria-live", "polite");
+      n.style.cssText = "position:fixed;left:16px;right:16px;bottom:22%;text-align:center;background:transparent;border:0;box-shadow:none;color:rgba(255,255,255,.85);text-shadow:0 1px 3px rgba(0,0,0,.9);font:500 15px/1.35 system-ui,sans-serif;pointer-events:none;z-index:9001";
+      document.body.appendChild(n);
+    }
+    n.textContent = activeTotal() > 0 ? "Try a smaller bet with the chips you have" : "Fresh fun chips are on their way";
+    n.hidden = false;
+    clearTimeout(nudgeTimer);
+    nudgeTimer = setTimeout(function () { n.hidden = true; }, 3200);
+  }
+  function restore(el) {
+    var old = soft.get(el);
+    if (!old) return;
+    if (old.css === null) el.removeAttribute("style"); else el.setAttribute("style", old.css);
+    soft.delete(el);
+  }
+  function hide(el) {
+    if (!soft.has(el)) soft.set(el, { css: el.getAttribute("style") });
+    if (el.style.getPropertyValue("display") !== "none" || el.style.getPropertyPriority("display") !== "important")
+      el.style.setProperty("display", "none", "important");
+  }
+  var rebuySent = new WeakMap();
+  function soften() {
+    if (!document.body) return;
+    var total = activeTotal();
+    var buttons = document.querySelectorAll("[data-testid='btn-rebuy'], #btnRebuy");
+    for (var j = 0; j < buttons.length; j++) {
+      var b = buttons[j];
+      if (total <= 0) { restore(b); continue; }
+      var visible = !b.hidden && (soft.has(b) || getComputedStyle(b).display !== "none");
+      hide(b);
+      var isPoker = b.id !== "btnRebuy" && b.id !== "btnHandRebuy" && !/^\s*\+/.test(b.textContent || "");
+      if (visible && isPoker && (!rebuySent.has(b) || Date.now() - rebuySent.get(b) > 4000)) {
+        rebuySent.set(b, Date.now());
+        try { window.__aoaSharedWallet.tick(); } catch (e) {}
+        // Server timers move available chips onto the table automatically.
+      }
+    }
+    var nodes = document.querySelectorAll(".toast, #toast, .toast *, .awwErr, [role='alert'], [class*='error'], [class*='Error']");
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el === document.getElementById("aoaSoftWalletNudge")) continue;
+      if (el.closest("#aoaGameWalletModal, #aoaWelcome, #aoaGameWalletPill")) continue;
+      var text = (el.textContent || "").trim();
+      if (!text || text.length > 180 || el.children.length > 2 || !re.test(text)) {
+        restore(el);
+        continue;
+      }
+      // The soft text replaces harsh wallet error boxes and disappears by itself.
+      if (!soft.has(el)) {
+        try { window.__aoaSharedWallet.tick(); window.__aoaSharedWallet.refresh(); } catch (e) {}
+        nudge();
+      }
+      hide(el);
+      if (el.parentElement && el.parentElement.matches(".toast")) hide(el.parentElement);
+    }
+  }
+  var q = false;
+  function bootSoft() {
+    if (!document.body) return;
+    soften();
+    if (window.MutationObserver) new MutationObserver(function (records) {
+      var relevant = false;
+      for (var i = 0; i < records.length; i++) {
+        var t = records[i].target;
+        if (t && t.id === "aoaSoftWalletNudge") continue;
+        relevant = true; break;
+      }
+      if (!relevant || q) return;
+      q = true;
+      setTimeout(function () { q = false; soften(); }, 80);
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    setInterval(soften, 1000);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootSoft); else bootSoft();
+})();

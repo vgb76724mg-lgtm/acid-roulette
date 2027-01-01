@@ -864,6 +864,9 @@
     return 5000;
   }
   function liveTotalChips() {
+    if (walletOwner() && window.__aoaSharedWallet && window.__aoaSharedWallet.ownerPlaying() && window.__aoaSharedWallet.ready && window.__aoaSharedWallet.ready()) {
+      if (!(window.__aoaSharedWallet.ownerAdjustmentPending && window.__aoaSharedWallet.ownerAdjustmentPending())) return sharedChips();
+    }
     if (walletOwner()) {
       var aw = lsGet("aoa_acid_wallet_v1", {}) || {};
       return typeof aw.ownerBalance === "number" && isFinite(aw.ownerBalance) ? Math.max(0, aw.ownerBalance) : 200000;
@@ -891,17 +894,44 @@
     if (sameOwnerState(before, v)) return;
     aw.ownerRecognised = v.owner;
     aw.guestPreview = false;
-    if (v.owner && typeof v.balance === "number" && isFinite(v.balance)) aw.ownerBalance = Math.max(0, Math.round(v.balance));
+    if (typeof v.balance === "number" && isFinite(v.balance)) {
+      if (v.owner && window.__aoaSharedWallet && window.__aoaSharedWallet.ownerPlaying()) {
+        // The shared ledger is the live playable balance once owner play has started.
+        aw.ownerBalance = sharedChips();
+      } else aw.ownerBalance = Math.max(0, Math.round(v.balance));
+    }
     lsSet("aoa_acid_wallet_v1", aw);
     try { window.dispatchEvent(new Event("aoa-owner-display-change")); } catch (e) {}
+  }
+  function activatePhoneOwner(id) {
+    var sw = window.__aoaSharedWallet;
+    if (sw) try { sw.tick(); } catch (e) {}
+    var local = ownerLocalState();
+    var led = lsGet(LEDGER, null);
+    var e = {};
+    if (led && led.pid === id && led.e) for (var k in led.e) if (led.e[k] && led.e[k].f === "chips") e[k] = led.e[k];
+    var headers = { "Content-Type": "application/json" };
+    if (myKey()) headers["X-AOA-Key"] = myKey();
+    return nativeFetch.call(window, HUB + "/api/aoa-wallet/" + encodeURIComponent(id), {
+      method: "POST", headers: headers, credentials: "omit",
+      body: JSON.stringify({ p: id, e: e, ownerActivate: { balance: local.balance, pin: "4444" } })
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      if (!j || !j.ok || !j.ledger) return null;
+      if (sw && sw.receive) sw.receive(id, j);
+      var display = { owner: true, balance: Math.max(0, (Number(j.held) || 0) + 5000 + Object.keys(j.ledger.e || {}).reduce(function (sum, k) {
+        var v = j.ledger.e[k]; return sum + (v && v.f === "chips" ? Number(v.d) || 0 : 0);
+      }, 0)) };
+      return display;
+    });
   }
   function syncOwnerDisplay(force) {
     if (isTv || !nativeFetch) return;
     var id = pid();
     if (!id) return;
     var now = Date.now(), prev = lsGet(OWNER_SYNC, null);
+    try { if (window.__aoaSharedWallet && window.__aoaSharedWallet.flushOwnerAdjustment) window.__aoaSharedWallet.flushOwnerAdjustment(); } catch (e) {}
     var local = ownerLocalState();
-    var hubChanged = isHub && (!prev || prev.pid !== id ? local.owner : !sameOwnerState(prev, local));
+    var hubChanged = isHub && (!prev || prev.pid !== id ? local.owner : !prev.owner !== !local.owner);
     if (prev && prev.republish && isHub && prev.pid === id) hubChanged = local.owner;
     if (!force && !hubChanged && now - ownerSyncLast < 1200) return;
     if (ownerSyncBusy) return;
@@ -911,29 +941,68 @@
     if (write) {
       body.write = true; body.owner = local.owner; body.balance = local.balance;
       if (local.owner) body.pin = "4444";
+      var sw0 = window.__aoaSharedWallet;
+      if (sw0) try { sw0.tick(); } catch (e) {}
+      var led0 = lsGet(LEDGER, null);
+      if (led0 && led0.pid === id && led0.e) {
+        var carry = {};
+        for (var ck in led0.e) if (led0.e[ck] && led0.e[ck].f === "chips") carry[ck] = led0.e[ck];
+        if (JSON.stringify(carry).length < 200000) body.carry = { e: carry };
+      }
+      // If the Hub unlocks or locks, use the current value after flushing manual changes.
+      local = ownerLocalState(); body.balance = local.balance;
     }
     ownerSyncBusy = true;
     nativeFetch.call(window, HUB + "/api/aoa-wallet-owner-display", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body), keepalive: true
+      body: JSON.stringify(body), keepalive: JSON.stringify(body).length < 60000
     }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j && j.ok && pid() === id) {
+        var sw = window.__aoaSharedWallet;
+        var cur = ownerLocalState();
+        var removed = j.display && !j.display.owner;
+        var needsActivation = !write && (
+          (j.display && j.display.owner && sw && !sw.ownerPlaying()) ||
+          (!j.display && cur.owner) ||
+          (removed && cur.owner && !(prev && prev.pid === id && prev.owner) && !isHub)
+        );
+        if (needsActivation) {
+          if (j.display && j.display.owner && !cur.owner) applyOwnerDisplay(j.display);
+          return activatePhoneOwner(id).then(function (display) {
+            return display ? { ok: true, display: display, activated: true } : j;
+          });
+        }
+      }
+      return j;
+    }).then(function (j) {
       ownerSyncBusy = false;
       if (!j || !j.ok || pid() !== id) return;
       var current = ownerLocalState();
-      if (isHub && !sameOwnerState(current, local)) { ownerSyncLast = 0; return; }
+      if (isHub && current.owner !== local.owner) { ownerSyncLast = 0; return; }
       if (j.display) {
-        // Keep a Hub owner's guest-preview switch intact when publishing its locked/guest state.
-        if (isHub && !j.display.owner && !current.owner) {
-          // Already showing the guest wallet.
-        } else applyOwnerDisplay(j.display);
         lsSet(OWNER_SYNC, { pid: id, owner: j.display.owner, balance: j.display.balance });
-      } else if (isHub && current.owner) {
-        lsSet(OWNER_SYNC, { pid: id, owner: current.owner, balance: current.balance, republish: true });
-        ownerSyncLast = 0;
+        if (isHub && !j.display.owner && !current.owner) {
+          // Keep the saved owner balance for the next unlock.
+          if (typeof j.display.balance === "number") {
+            var aw = lsGet("aoa_acid_wallet_v1", null);
+            if (aw && (write || aw.ownerBalance !== j.display.balance)) {
+              aw.ownerBalance = Math.max(0, Math.round(j.display.balance));
+              lsSet("aoa_acid_wallet_v1", aw);
+            }
+          }
+        } else {
+          var sw2 = window.__aoaSharedWallet;
+          if (sw2 && j.display.owner) {
+            // Refresh the ledger together with held table chips before painting.
+            if (sw2.refresh) sw2.refresh();
+          }
+          if (!(isHub && sw2 && sw2.ownerAdjustmentPending && sw2.ownerAdjustmentPending())) applyOwnerDisplay(j.display);
+        }
       }
       paintGamePill();
     }).catch(function () { ownerSyncBusy = false; });
   }
+  window.addEventListener("aoa-owner-display-change", function () { try { paintGamePill(); } catch (e) {} });
   window.addEventListener("acid-wallet-change", function () { syncOwnerDisplay(true); });
   window.addEventListener("pageshow", function () { syncOwnerDisplay(true); });
   document.addEventListener("visibilitychange", function () { if (!document.hidden) syncOwnerDisplay(true); });

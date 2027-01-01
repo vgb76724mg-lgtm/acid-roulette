@@ -1,6 +1,6 @@
 // Player profile characters: only our own /avatars/<key>.png files are accepted as character picks.
 const PROFILE_CHAR_AVATARS = new Set(["oldbo", "kim", "macron", "prichard", "karen", "tinfoil", "alice", "tiggy_kid"].map((k) => "/avatars/" + k + ".png"));
-import { aoaLinkFrom, aoaOpen, aoaSync, aoaClose, aoaBeat, aoaTopup, AOA_TABLE_BEAT_MS } from "./aoaTableWallet.js";
+import { aoaLinkFrom, aoaOpen, aoaSync, aoaClose, aoaBeat, aoaTopup, aoaAdjust, AOA_TABLE_BEAT_MS } from "./aoaTableWallet.js";
 import { aoaHouseReport } from "./aoaHouseBank.js"; // House Bank reporter (JS47)
 export function isProfileCharAvatar(a) { return typeof a === "string" && PROFILE_CHAR_AVATARS.has(a); }
 
@@ -570,6 +570,7 @@ export function roomCount() {
 }
 
 export function attachSocketIO(io) {
+  globalThis.__aoaRouletteIo = io;
   io.on("connection", (socket) => {
     let currentRoom = null;
     let playerId = null;
@@ -698,7 +699,7 @@ export function attachSocketIO(io) {
         return;
       }
       if (p.chips < amount) {
-        if (typeof cb === "function") cb({ ok: false, error: "Not enough Acid Chips — tap Free Rebuy!" });
+        if (typeof cb === "function") cb({ ok: false, error: "Try a smaller bet." });
         return;
       }
       p.chips -= amount;
@@ -952,6 +953,32 @@ setInterval(() => {
     }
   }
 }, AOA_TABLE_BEAT_MS).unref();
+
+setInterval(() => {
+  for (const room of rooms.values()) {
+    for (const p of room.players.values()) {
+      const link = p.aoa;
+      if (!link || link.checking || link.closed || link.reconciling) continue;
+      const quiet = () => room.phase !== "spinning" && !(aoaWealth(room, p) > p.chips);
+      if (!quiet()) continue;
+      link.checking = true;
+      void aoaBeat(link).then(async (j) => {
+        if (!j || !j.seat || !j.seat.open || !quiet()) return;
+        let delta = 0;
+        const before = aoaWealth(room, p);
+        if (j.seat.pendingAdjust) delta = await aoaAdjust(link, before);
+        else if (j.available > 0) {
+          if (link.last !== before) await aoaSync(link, before);
+          delta = await aoaTopup(link);
+        }
+        if (delta) {
+          p.chips = Math.max(0, p.chips + delta);
+          if (globalThis.__aoaRouletteIo) broadcastRoom(globalThis.__aoaRouletteIo, room);
+        }
+      }).finally(() => { link.checking = false; });
+    }
+  }
+}, 2000).unref();
 
 // PLAYERS & TRAFFIC (JS47): light anonymous room snapshot; counts only, no names or wallet ids.
 const pmSeen = new Map();
